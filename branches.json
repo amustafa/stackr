@@ -1,34 +1,9 @@
 {
   "version": 1,
   "branches": {
-    "fix/restack-skip-dirty-current-worktree": {
-      "parentBranchName": "main",
-      "parentBranchRevision": "40f5865010933eccb6edc9f2bcc8b67913cca466",
-      "branchRevision": "7252e29e28a04c7a5ff1063e6f5a6e5d4df22b39",
-      "children": [],
-      "description": "restack skips (under sync) or refuses cleanly when the current worktree has uncommitted changes, instead of aborting the whole run on git's rebase precondition",
-      "context": [
-        {
-          "key": "approach",
-          "text": "Pre-check the current worktree with git's own rebase precondition (staged or unstaged changes to tracked files) before the first in-place rebase, and treat it like a dirty worktree elsewhere: skip under sync's skip-blocked policy, fail cleanly otherwise. Untracked files don't block, because git rebases over them.",
-          "sources": [
-            {
-              "type": "file",
-              "reference": "internal/engine/restack.go"
-            }
-          ]
-        },
-        {
-          "key": "trade-off",
-          "text": "Checked once per run, not per branch: a rebase that runs leaves the tree as clean as it found it. A user with rebase.autoStash set loses the ability to restack over a dirty tree in place; stackr never relied on that and the other-worktree path already refuses."
-        }
-      ]
-    },
     "main": {
-      "branchRevision": "40f5865010933eccb6edc9f2bcc8b67913cca466",
-      "children": [
-        "fix/restack-skip-dirty-current-worktree"
-      ],
+      "branchRevision": "898eac7a1c5f788352e0985d1986cc2e1427d0c1",
+      "children": [],
       "isTrunk": true
     }
   }
