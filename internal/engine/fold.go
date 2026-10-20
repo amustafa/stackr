@@ -4,15 +4,31 @@ import (
 	"fmt"
 
 	"github.com/amustafa/stackr/internal/context"
-	"github.com/amustafa/stackr/internal/git"
+	"github.com/amustafa/stackr/internal/graph"
 )
 
 // FoldOpts holds options for folding.
 type FoldOpts struct {
-	KeepName bool // Keep the current branch name instead of parent's
+	// KeepName keeps the current branch — its name, description, and context —
+	// as the survivor, and removes the parent. Without it the parent survives
+	// and the current branch is removed.
+	KeepName bool
 }
 
-// Fold squashes the current branch into its parent branch.
+// Fold combines the current branch with its parent into one branch holding
+// both sets of commits, parent's first, then the current branch's.
+//
+// Given A -> B (b1, b2) -> C (c1, c2) -> D, folding C yields
+// A -> B (b1, b2, c1, c2) -> D; with KeepName it yields
+// A -> C (b1, b2, c1, c2) -> D. Either way the commits are carried over
+// as they are, not squashed: the survivor's tip is C's tip. If C is not
+// built on B's current tip it is restacked first, so a conflict surfaces
+// here and never inside a half-done fold.
+//
+// Children of the removed branch are reparented to the survivor. The
+// current branch's children already sit on the survivor's tip; the parent's
+// other children sit on a commit inside the survivor and are reported as
+// needing a restack.
 func Fold(c *context.Context, opts FoldOpts) error {
 	g, err := c.Store.ReadGraph()
 	if err != nil {
@@ -34,45 +50,177 @@ func Fold(c *context.Context, opts FoldOpts) error {
 	}
 
 	parent := b.ParentBranchName
-
-	// Switch to parent and merge current branch's changes.
-	if err := c.Git.Checkout(parent); err != nil {
-		return err
+	pb := g.Branches[parent]
+	if pb == nil {
+		return fmt.Errorf("parent %q of %s not tracked", parent, current)
+	}
+	if pb.IsTrunk {
+		return fmt.Errorf("cannot fold %s into trunk — submit and merge it instead", current)
+	}
+	// Folding rewrites the parent's tip, which is exactly what freezing asks
+	// not to happen (ADR-0015). The parent was not named by the user, so the
+	// wall holds.
+	if pb.Frozen {
+		return fmt.Errorf("cannot fold into %s: it is frozen — `sr unfreeze %s` first", parent, parent)
 	}
 
-	// Soft reset to incorporate the commits.
-	if err := c.Git.RunGit("merge", "--squash", current); err != nil {
-		return fmt.Errorf("merge --squash failed: %w", err)
+	// The fold is a fast-forward of the survivor to the current tip, which is
+	// only meaningful when the current branch is built on the parent's tip.
+	// Restack it first if it isn't; a conflict then pauses as an ordinary
+	// restack would, and the fold is rerun once it is resolved.
+	parentRev, err := c.Git.RevParse(parent)
+	if err != nil {
+		return fmt.Errorf("cannot resolve parent %s: %w", parent, err)
 	}
-
-	if err := c.Git.Commit("", git.CommitOpts{Amend: true, NoEdit: true}); err != nil {
-		// If amend fails (no staged changes), just commit.
-		if err := c.Git.Commit(fmt.Sprintf("fold %s into %s", current, parent), git.CommitOpts{}); err != nil {
+	if !isStackedOn(c, current, parentRev) {
+		if err := Restack(c, RestackOpts{Branch: current, Only: true}); err != nil {
+			return fmt.Errorf("%w\nAfter `sr continue`, rerun `sr fold` to finish.", err)
+		}
+		// The restack rewrote revisions.
+		g, err = c.Store.ReadGraph()
+		if err != nil {
 			return err
 		}
+		b = g.Branches[current]
+		pb = g.Branches[parent]
 	}
 
-	// Reparent children of current to parent.
-	if err := g.RemoveBranch(current); err != nil {
-		return err
-	}
-
-	// Delete the git branch.
-	_ = c.Git.DeleteBranch(current, true)
-
-	// Update parent revision.
-	newRev, err := c.Git.RevParse("HEAD")
+	// The survivor's base is the parent's base: the fold's first commit is b1.
+	base, err := resolveBase(c, parent, pb, g.IsTrunk(pb.ParentBranchName))
 	if err != nil {
 		return err
 	}
-	g.Branches[parent].BranchRevision = newRev
+	if base.Recovered() && !c.Quiet {
+		fmt.Println(base.recoveryNote(parent, pb.ParentBranchName))
+	}
+
+	tip, err := c.Git.RevParse(current)
+	if err != nil {
+		return err
+	}
+
+	SaveUndoPoint(c, "fold", current)
+	ownChildren := len(b.Children)
+
+	// The parent's git branch goes either way: the survivor either is the
+	// current branch or takes the parent's name over by rename. git refuses to
+	// delete a checked-out branch, so a worktree holding the parent is removed
+	// first (refusing if dirty), or moved onto trunk if it is the main checkout.
+	if err := removeWorktreeHolding(c, parent, g.TrunkName()); err != nil {
+		return err
+	}
+	if err := c.Git.DeleteBranchQuiet(parent); err != nil {
+		return fmt.Errorf("removing branch %s: %w", parent, err)
+	}
+
+	survivor := current
+	removed := parent
+	if !opts.KeepName {
+		if err := c.Git.RenameBranch(current, parent); err != nil {
+			return fmt.Errorf("renaming %s to %s: %w", current, parent, err)
+		}
+		survivor, removed = parent, current
+	}
+
+	foldGraph(g, current, parent, survivor, opts.KeepName, tip, base.SHA)
+
+	// The name that disappeared must not keep a claim on a remote it may
+	// have written (ADR-0014); the survivor's record still describes what
+	// this clone last pushed under that name.
+	_ = c.Store.DeletePushRecordsForBranch(removed)
 
 	if err := c.Store.WriteGraph(g); err != nil {
 		return err
 	}
 
 	if !c.Quiet {
-		fmt.Printf("Folded %s into %s\n", current, parent)
+		fmt.Printf("Folded %s into %s\n", removed, survivor)
+		if n := len(g.ChildrenOf(survivor)) - ownChildren; n > 0 {
+			fmt.Printf("Note: %d branch(es) that were stacked on %s now build on a commit inside %s — run `sr restack` to bring them up to its tip.\n", n, parent, survivor)
+		}
 	}
 	return nil
+}
+
+// foldGraph rewires the graph for a fold of current into parent, where
+// survivor is whichever of the two remains. It keeps the survivor's own
+// details — description, context, frozen — and folds in the other branch's
+// context so nothing recorded on the work is lost. tip is the survivor's new
+// tip and base its new base: the parent's old base.
+func foldGraph(g *graph.Graph, current, parent, survivor string, keepCurrent bool, tip, base string) {
+	cb := g.Branches[current]
+	pb := g.Branches[parent]
+	grandparent := pb.ParentBranchName
+
+	var sb, other *graph.BranchState
+	if keepCurrent {
+		sb, other = cb, pb
+	} else {
+		sb, other = pb, cb
+	}
+
+	sb.ParentBranchName = grandparent
+	sb.ParentBranchRevision = base
+	sb.BranchRevision = tip
+
+	// Children: the current branch's own, plus the parent's other children,
+	// which now hang off the survivor.
+	children := make([]string, 0, len(cb.Children)+len(pb.Children))
+	children = append(children, cb.Children...)
+	for _, child := range pb.Children {
+		if child != current {
+			children = append(children, child)
+		}
+	}
+	sb.Children = children
+	for _, child := range children {
+		g.Branches[child].ParentBranchName = survivor
+	}
+
+	// Carry the other branch's context over. Branch context merges by key;
+	// commit contexts are keyed by SHA, and every commit survives the fold.
+	for _, ctx := range other.Context {
+		if !hasContextKey(sb.Context, ctx.Key) {
+			sb.Context = append(sb.Context, ctx)
+		}
+	}
+	if len(other.CommitContexts) > 0 {
+		if sb.CommitContexts == nil {
+			sb.CommitContexts = make(map[string][]graph.BranchContext, len(other.CommitContexts))
+		}
+		for sha, entries := range other.CommitContexts {
+			sb.CommitContexts[sha] = append(sb.CommitContexts[sha], entries...)
+		}
+	}
+	if sb.Description == "" {
+		sb.Description = other.Description
+	}
+
+	// Register the survivor under its name in the grandparent's place for
+	// the parent, and drop the two old entries.
+	delete(g.Branches, current)
+	delete(g.Branches, parent)
+	g.Branches[survivor] = sb
+
+	gp := g.Branches[grandparent]
+	replaced := false
+	for i, name := range gp.Children {
+		if name == parent {
+			gp.Children[i] = survivor
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		gp.Children = append(gp.Children, survivor)
+	}
+}
+
+func hasContextKey(entries []graph.BranchContext, key string) bool {
+	for _, e := range entries {
+		if e.Key == key {
+			return true
+		}
+	}
+	return false
 }

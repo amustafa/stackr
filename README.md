@@ -271,7 +271,7 @@ sr commit -a -m "add validation" --context '{"key":"step-3","text":"Implementing
 | `sr sync` | | Fetch trunk, restack, and clean merged branches |
 | `sr absorb` | `ab` | Distribute staged changes to the right stack commits |
 | `sr split` | `sp` | Split the current branch into multiple branches |
-| `sr fold` | | Merge the current branch into its parent |
+| `sr fold` | | Combine the current branch with its parent, keeping all commits (`--keep` keeps the current branch instead of the parent) |
 | `sr squash` | | Combine commits within a branch |
 | `sr move` | | Move a branch onto a new parent (prompts if `--onto` is omitted) |
 | `sr reorder` | | Reorder branches in a stack |
@@ -750,8 +750,10 @@ sr move --onto feat-auth --no-restack
 # Insert a branch between two existing ones
 sr create feat-middleware -i
 
-# Merge a branch into its parent (fold up)
+# Combine a branch with its parent: A -> B (b1,b2) -> C (c1,c2) becomes A -> B (b1,b2,c1,c2)
 sr fold
+# ...or keep C and drop B instead: A -> C (b1,b2,c1,c2)
+sr fold --keep
 
 # Split a branch that got too big
 sr split
