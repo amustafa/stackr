@@ -1,9 +1,17 @@
 {
   "version": 1,
   "branches": {
+    "fix-fold-keep": {
+      "parentBranchName": "main",
+      "parentBranchRevision": "898eac7a1c5f788352e0985d1986cc2e1427d0c1",
+      "branchRevision": "898eac7a1c5f788352e0985d1986cc2e1427d0c1",
+      "children": []
+    },
     "main": {
       "branchRevision": "898eac7a1c5f788352e0985d1986cc2e1427d0c1",
-      "children": [],
+      "children": [
+        "fix-fold-keep"
+      ],
       "isTrunk": true
     }
   }
