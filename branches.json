@@ -4,8 +4,9 @@
     "fix-fold-keep": {
       "parentBranchName": "main",
       "parentBranchRevision": "898eac7a1c5f788352e0985d1986cc2e1427d0c1",
-      "branchRevision": "898eac7a1c5f788352e0985d1986cc2e1427d0c1",
-      "children": []
+      "branchRevision": "f0e5af776ccef6faa5d2e14a2ef3c5abf62a38df",
+      "children": [],
+      "description": "fold: preserve commits, honour --keep"
     },
     "main": {
       "branchRevision": "898eac7a1c5f788352e0985d1986cc2e1427d0c1",
