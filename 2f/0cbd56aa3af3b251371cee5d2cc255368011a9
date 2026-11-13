@@ -1,0 +1,26 @@
+internal/engine/github.go
+  s_a4349fb3daa25b::t_d917af36f1b6b4 210-245
+internal/engine/sync.go
+  s_a4349fb3daa25b::t_762d27da3021cf 194,201-227
+  s_a4349fb3daa25b::t_a74a903a4f08c0 452-458
+  s_a4349fb3daa25b::t_05e06d862ccba6 228-229
+internal/engine/sync_test.go
+  s_a4349fb3daa25b::t_84b819a3596d78 610
+  s_a4349fb3daa25b::t_151d0af6b42c17 331-434
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2f0cbd56aa3af3b251371cee5d2cc255368011a9",
+  "prompts": {},
+  "sessions": {
+    "s_a4349fb3daa25b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bf9f3148-ef9f-4814-bea7-959f9a77a9e3",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Adam Mustafa <amustafa@hiddenroad.com>"
+    }
+  }
+}
