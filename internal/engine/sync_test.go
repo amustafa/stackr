@@ -328,6 +328,110 @@ func squashMergeFeatureLocally(t *testing.T, c *context.Context, trunk string) {
 	commitFile(t, c, "feature.txt", "the feature", "feat: add feature (#7)")
 }
 
+// stubForge answers sync's GitHub questions for one test: which head names
+// have a merged PR, and which have an open one.
+func stubForge(t *testing.T, merged, open map[string]int) {
+	t.Helper()
+	origMerged, origOpen := mergedHeads, openPRForHead
+	mergedHeads = func(string) (map[string]int, bool) {
+		out := make(map[string]int, len(merged))
+		for name, n := range merged {
+			out[name] = n
+		}
+		return out, true
+	}
+	openPRForHead = func(_, head string) (int, bool) { return open[head], true }
+	t.Cleanup(func() { mergedHeads, openPRForHead = origMerged, origOpen })
+}
+
+// unlandedFeature builds a tracked "feature" branch holding one commit that
+// is on no other ref, leaving the repo checked out on trunk.
+func unlandedFeature(t *testing.T, c *context.Context, trunk string) {
+	t.Helper()
+	if err := Create(c, CreateOpts{Name: "feature"}); err != nil {
+		t.Fatalf("create feature: %v", err)
+	}
+	commitFile(t, c, "feature.txt", "unmerged work", "feat: never landed")
+	syncTip(t, c, "feature")
+	if err := c.Git.Checkout(trunk); err != nil {
+		t.Fatalf("checkout trunk: %v", err)
+	}
+}
+
+func TestCleanMergedBranches_MergedPR_Deletes(t *testing.T) {
+	c, trunk := newBaseRepo(t)
+	unlandedFeature(t, c, trunk)
+	stubForge(t, map[string]int{"feature": 7}, nil)
+
+	g, _ := c.Store.ReadGraph()
+	cleaned := cleanMergedBranches(c, g, trunk, false)
+
+	if len(cleaned) != 1 || cleaned[0].Name != "feature" {
+		t.Fatalf("expected [feature] cleaned, got %v", cleaned)
+	}
+}
+
+// Reordering a GitHub stack closes a branch's PR as merged while the branch
+// lives on under a new PR. The old PR's verdict must not delete the branch:
+// its commits are on no other local ref, and its children would be silently
+// rebuilt without them.
+func TestCleanMergedBranches_MergedPRSupersededByOpenPR_KeepsBranch(t *testing.T) {
+	c, trunk := newBaseRepo(t)
+	unlandedFeature(t, c, trunk)
+	stubForge(t, map[string]int{"feature": 7}, map[string]int{"feature": 9})
+	c.Quiet = false
+
+	g, _ := c.Store.ReadGraph()
+	var cleaned []cleanedBranch
+	out := captureStdout(t, func() { cleaned = cleanMergedBranches(c, g, trunk, false) })
+
+	if len(cleaned) != 0 {
+		t.Fatalf("branch with an open PR reported cleaned: %v", cleaned)
+	}
+	if exists, _ := c.Git.BranchExists("feature"); !exists {
+		t.Error("branch with an open PR was deleted")
+	}
+	if !g.Has("feature") {
+		t.Error("branch with an open PR was dropped from the graph")
+	}
+	if !strings.Contains(out, "#7") || !strings.Contains(out, "#9") {
+		t.Errorf("expected the report to name both PRs, got %q", out)
+	}
+}
+
+func TestCleanMergedBranches_OpenPRLookupFails_KeepsBranch(t *testing.T) {
+	c, trunk := newBaseRepo(t)
+	unlandedFeature(t, c, trunk)
+	stubForge(t, map[string]int{"feature": 7}, nil)
+	openPRForHead = func(string, string) (int, bool) { return 0, false }
+
+	g, _ := c.Store.ReadGraph()
+	if cleaned := cleanMergedBranches(c, g, trunk, false); len(cleaned) != 0 {
+		t.Fatalf("branch deleted without knowing whether it has an open PR: %v", cleaned)
+	}
+	if exists, _ := c.Git.BranchExists("feature"); !exists {
+		t.Error("branch was deleted")
+	}
+}
+
+func TestCleanMergedBranches_ClosedPRSupersededByOpenPR_NotOffered(t *testing.T) {
+	c, trunk := newBaseRepo(t)
+	unlandedFeature(t, c, trunk)
+	stubForge(t, nil, map[string]int{"feature": 9})
+	origClosed := closedUnmergedHeads
+	closedUnmergedHeads = func(string) map[string]int { return map[string]int{"feature": 7} }
+	t.Cleanup(func() { closedUnmergedHeads = origClosed })
+	prompts := stubConfirm(t, true)
+
+	g, _ := c.Store.ReadGraph()
+	if cleaned := cleanMergedBranches(c, g, trunk, true); len(cleaned) != 0 {
+		t.Fatalf("branch with an open PR reported cleaned: %v", cleaned)
+	}
+	if len(*prompts) != 0 {
+		t.Errorf("branch with an open PR was offered for deletion: %q", *prompts)
+	}
+}
+
 // stubConfirm replaces the deletion prompt for one test, recording every
 // prompt it was shown and answering uniformly.
 func stubConfirm(t *testing.T, answer bool) *[]string {
@@ -503,6 +607,7 @@ func TestCleanMergedBranches_ClosedPR_NeedsExplicitConsent(t *testing.T) {
 	origClosed := closedUnmergedHeads
 	closedUnmergedHeads = func(string) map[string]int { return map[string]int{"feature": 12} }
 	t.Cleanup(func() { closedUnmergedHeads = origClosed })
+	stubForge(t, nil, nil)
 
 	// Unprompted path: the closed PR must not be acted on at all.
 	g, _ := c.Store.ReadGraph()

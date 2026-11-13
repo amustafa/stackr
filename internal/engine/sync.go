@@ -191,11 +191,40 @@ func fastForwardTrunk(c *context.Context, remote, trunk string) error {
 func cleanMergedBranches(c *context.Context, g *graph.Graph, trunk string, confirm bool) []cleanedBranch {
 	// One batched query instead of one `gh pr view` per branch. Best-effort:
 	// offline, or without gh, we fall through to the local patch-id test.
-	mergedPRs, forgeAnswered := ghMergedHeadBranches(c.Git.Dir)
+	mergedPRs, forgeAnswered := mergedHeads(c.Git.Dir)
 
 	closedPRs := map[string]int{}
 	if confirm {
 		closedPRs = closedUnmergedHeads(c.Git.Dir)
+	}
+
+	// A merged or closed PR is a claim about a head NAME, and a name outlives
+	// the PR: reordering a GitHub stack closes a branch's PR as merged and the
+	// branch carries on under a new one. While any PR for the name is open the
+	// branch is live, whatever its earlier PRs say. Unknown counts as open —
+	// refusing to delete is the safe direction to be wrong in.
+	for name := range g.Branches {
+		old := mergedPRs[name]
+		if old == 0 {
+			old = closedPRs[name]
+		}
+		if old == 0 {
+			continue
+		}
+		open, answered := openPRForHead(c.Git.Dir, name)
+		if answered && open == 0 {
+			continue
+		}
+		delete(mergedPRs, name)
+		delete(closedPRs, name)
+		if c.Quiet {
+			continue
+		}
+		if answered {
+			fmt.Printf("Keeping %s: PR #%d is finished, but PR #%d for the same branch is still open\n", name, old, open)
+		} else {
+			fmt.Printf("Keeping %s: PR #%d is finished, but GitHub did not say whether the branch has another open PR\n", name, old)
+		}
 	}
 
 	// Sort for deterministic output and stable parent-before-child removal.
@@ -420,3 +449,10 @@ var confirmDelete = ui.Confirm
 // closedUnmergedHeads finds branches whose PR closed without merging. A
 // variable so tests can supply candidates without a GitHub remote.
 var closedUnmergedHeads = ghClosedUnmergedHeadBranches
+
+// mergedHeads finds branches with a merged PR, and openPRForHead the open PR
+// for one branch. Variables so tests can answer without a GitHub remote.
+var (
+	mergedHeads   = ghMergedHeadBranches
+	openPRForHead = ghOpenPRForHead
+)

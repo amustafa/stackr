@@ -207,6 +207,42 @@ func ghClosedUnmergedHeadBranches(dir string) map[string]int {
 	return closed
 }
 
+// ghOpenPRForHead returns the number of an open PR whose head is the given
+// branch, or 0 when there is none. The bool reports whether GitHub answered.
+//
+// Asked per branch rather than batched like the merged and closed lists: a
+// repository can hold more open PRs than any one page, and an open PR left
+// untouched for weeks is exactly the one a recency-sorted page would miss.
+func ghOpenPRForHead(dir, head string) (int, bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), ghTimeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, "gh", "pr", "list",
+		"--state", "open",
+		"--head", head,
+		"--limit", "1",
+		"--json", "headRefName,number,state")
+	cmd.Dir = dir
+	cmd.Env = append(cmd.Environ(), "GH_PROMPT_DISABLED=1")
+
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = nil
+
+	if err := cmd.Run(); err != nil {
+		return 0, false
+	}
+
+	var prs []ghPRHead
+	if err := json.Unmarshal(stdout.Bytes(), &prs); err != nil {
+		return 0, false
+	}
+	if len(prs) == 0 {
+		return 0, true
+	}
+	return prs[0].Number, true
+}
+
 type ghPRHead struct {
 	HeadRefName string `json:"headRefName"`
 	Number      int    `json:"number"`
