@@ -250,6 +250,37 @@ func reconcileBase(c *context.Context, g *graph.Graph, name, why string, candida
 		name, why)
 }
 
+// pinChildBases records tip as the base of every child of branch that is built
+// on it and whose recorded base has fallen behind it. Call it with the branch's
+// current tip immediately before rewriting the branch's history (squash, amend,
+// rebase).
+//
+// A recorded base falls behind when the parent gains commits and the child is
+// rebased onto them without stackr seeing it — raw git, or another tool. That
+// is harmless while the child sits on the parent's tip, because ancestry gives
+// the right base and a restack re-records it. Rewriting the parent destroys
+// that evidence: the stale base is still an ancestor of the child, so
+// resolveBase accepts it, and the range it yields replays the parent's
+// pre-rewrite commits on top of the rewritten ones.
+//
+// A base that is not behind tip is left alone. `sr move` deliberately leaves a
+// branch pointing at its old cut point, which can sit above the new parent's
+// tip, until the restack that replays it.
+func pinChildBases(c *context.Context, g *graph.Graph, branch, tip string) {
+	for _, child := range g.ChildrenOf(branch) {
+		cb := g.Branches[child]
+		if cb == nil || cb.ParentBranchRevision == tip || !isStackedOn(c, child, tip) {
+			continue
+		}
+		if rec := cb.ParentBranchRevision; rec != "" && c.Git.ObjectExists(rec) {
+			if behind, _ := c.Git.IsAncestor(rec, tip); !behind {
+				continue
+			}
+		}
+		cb.ParentBranchRevision = tip
+	}
+}
+
 // isStackedOn reports whether branch is already built on top of parentTip.
 //
 // The test is ancestry, not a comparison of recorded revisions. "The stored base

@@ -246,6 +246,10 @@ func restackBranches(c *context.Context, branches []string, origBranch string, s
 			fmt.Printf("Restacking %s onto %s\n", name, b.ParentBranchName)
 		}
 
+		if tip, terr := c.Git.RevParse(name); terr == nil {
+			pinChildBases(c, g, name, tip)
+		}
+
 		wtPath, _ := c.Git.WorktreeForBranch(name)
 		inOtherWorktree := wtPath != "" && !sameWorktree(wtPath, curRoot)
 

@@ -89,6 +89,10 @@ func squashCurrent(c *context.Context, g *graph.Graph, branch string, opts Squas
 		fmt.Println(base.recoveryNote(branch, b.ParentBranchName))
 	}
 
+	if tip, terr := c.Git.RevParse(branch); terr == nil {
+		pinChildBases(c, g, branch, tip)
+	}
+
 	if err := c.Git.RunGit("reset", "--soft", base.SHA); err != nil {
 		return fmt.Errorf("reset failed: %w", err)
 	}

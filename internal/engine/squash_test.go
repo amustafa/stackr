@@ -193,3 +193,101 @@ func TestSquashStack_SkipsFrozenBranch(t *testing.T) {
 		t.Fatal("c does not sit on frozen b's tip")
 	}
 }
+
+// growParentBehindStackr adds two commits to parent that each rewrite file, then
+// rebases child onto them, all with raw git. The child's recorded base is left
+// pointing at the parent's earlier tip: behind the real one, yet still an
+// ancestor of the child.
+func growParentBehindStackr(t *testing.T, r *git.Runner, parent, child, file string) {
+	t.Helper()
+	oldTip, err := r.RevParse(parent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Checkout(parent); err != nil {
+		t.Fatal(err)
+	}
+	squashCommit(t, r, file, parent+": third")
+	squashCommit(t, r, file, parent+": fourth")
+	if _, err := r.RunGitCapture("rebase", "--onto", parent, oldTip, child); err != nil {
+		t.Fatalf("raw rebase of %s: %v", child, err)
+	}
+}
+
+func TestSquash_ChildBaseBehindParentTip_RestacksOnlyTheChildsCommits(t *testing.T) {
+	c := setupSquashStack(t)
+	growParentBehindStackr(t, c.Git, "a", "b", "a1.txt")
+	if err := c.Git.Checkout("a"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Squash(c, SquashOpts{Restack: true}); err != nil {
+		t.Fatalf("Squash --restack: %v", err)
+	}
+
+	if !sitsOnTip(c.Git, "a", "b") || !sitsOnTip(c.Git, "b", "c") {
+		t.Fatal("descendants not restacked onto the squashed branch")
+	}
+	if n := commitCount(t, c.Git, "a", "b"); n != "2" {
+		t.Fatalf("b has %s commits over a, want its own 2", n)
+	}
+}
+
+func TestSquash_ChildBaseBehindParentTip_LaterRestackSucceeds(t *testing.T) {
+	c := setupSquashStack(t)
+	growParentBehindStackr(t, c.Git, "a", "b", "a1.txt")
+	if err := c.Git.Checkout("a"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Squash(c, SquashOpts{}); err != nil {
+		t.Fatalf("Squash: %v", err)
+	}
+	if err := Restack(c, RestackOpts{Branch: "a"}); err != nil {
+		t.Fatalf("Restack after squash: %v", err)
+	}
+
+	if n := commitCount(t, c.Git, "a", "b"); n != "2" {
+		t.Fatalf("b has %s commits over a, want its own 2", n)
+	}
+}
+
+func TestModify_ChildBaseBehindParentTip_RestacksOnlyTheChildsCommits(t *testing.T) {
+	c := setupSquashStack(t)
+	growParentBehindStackr(t, c.Git, "a", "b", "a1.txt")
+	if err := c.Git.Checkout("a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(c.Git.Dir, "a1.txt"), []byte("a: amended\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Modify(c, ModifyOpts{All: true}); err != nil {
+		t.Fatalf("Modify: %v", err)
+	}
+
+	if !sitsOnTip(c.Git, "a", "b") {
+		t.Fatal("b not restacked onto the amended branch")
+	}
+	if n := commitCount(t, c.Git, "a", "b"); n != "2" {
+		t.Fatalf("b has %s commits over a, want its own 2", n)
+	}
+}
+
+func TestPinChildBases_LeavesABaseAheadOfTheTipAlone(t *testing.T) {
+	c := setupSquashStack(t)
+	// What `sr move c --onto a` leaves before its restack: c's parent is a,
+	// its base is still b's tip, which sits above a's.
+	g, _ := c.Store.ReadGraph()
+	bTip, _ := c.Git.RevParse("b")
+	g.Branches["b"].Children = nil
+	g.Branches["a"].Children = append(g.Branches["a"].Children, "c")
+	g.Branches["c"].ParentBranchName = "a"
+
+	aTip, _ := c.Git.RevParse("a")
+	pinChildBases(c, g, "a", aTip)
+
+	if got := g.Branches["c"].ParentBranchRevision; got != bTip {
+		t.Fatalf("c's base moved to %s, want it left at b's tip %s", got, bTip)
+	}
+}
