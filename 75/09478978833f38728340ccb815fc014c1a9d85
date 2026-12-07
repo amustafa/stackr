@@ -1,0 +1,21 @@
+internal/engine/sync_test.go
+  s_a87ea24bf2ee9d::t_9145259febcb94 810-832
+internal/engine/sync.go
+  s_a87ea24bf2ee9d::t_0a0cde2d34dba9 206-210,223,249-251
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "7509478978833f38728340ccb815fc014c1a9d85",
+  "prompts": {},
+  "sessions": {
+    "s_a87ea24bf2ee9d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "70ee1867-476f-4fbb-9104-6a3f7abca91a",
+        "model": "unknown"
+      },
+      "human_author": "Adam Mustafa <amustafa@hiddenroad.com>"
+    }
+  }
+}
