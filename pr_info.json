@@ -194,6 +194,13 @@
       "baseBranch": "main",
       "stackNumber": 27
     },
+    "fix-sync-superseded-merged-pr": {
+      "number": 61,
+      "title": "sync: keep a branch whose merged or closed PR was superseded by an open one",
+      "state": "OPEN",
+      "url": "https://github.com/amustafa/stackr/pull/61",
+      "baseBranch": "main"
+    },
     "fix/restack-skip-dirty-current-worktree": {
       "number": 60,
       "title": "restack: skip, don't abort, when the current worktree has uncommitted changes",
