@@ -17,7 +17,7 @@
     "fix-sync-superseded-merged-pr": {
       "parentBranchName": "main",
       "parentBranchRevision": "898eac7a1c5f788352e0985d1986cc2e1427d0c1",
-      "branchRevision": "2f0cbd56aa3af3b251371cee5d2cc255368011a9",
+      "branchRevision": "7509478978833f38728340ccb815fc014c1a9d85",
       "children": []
     },
     "main": {
