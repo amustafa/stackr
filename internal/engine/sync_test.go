@@ -807,3 +807,26 @@ func TestCleanMergedBranches_KeepsBranchWhenMainCheckoutMoveIsBlocked(t *testing
 		t.Error("graph dropped feature while git still holds it — stranded")
 	}
 }
+
+// The open PR protects the branch from every deletion test, not only the
+// forge's verdict: a branch whose tip is already contained in trunk passes the
+// plain ancestry test with no PR consulted at all, and must still be kept.
+func TestCleanMergedBranches_OpenPRKeepsBranchAlreadyContainedInTrunk(t *testing.T) {
+	c, trunk := newBaseRepo(t)
+	unlandedFeature(t, c, trunk)
+	if _, err := c.Git.RunGitCapture("merge", "--ff-only", "feature"); err != nil {
+		t.Fatalf("fast-forward trunk to feature: %v", err)
+	}
+	stubForge(t, map[string]int{"feature": 7}, map[string]int{"feature": 9})
+
+	g, _ := c.Store.ReadGraph()
+	if cleaned := cleanMergedBranches(c, g, trunk, false); len(cleaned) != 0 {
+		t.Fatalf("branch with an open PR reported cleaned: %v", cleaned)
+	}
+	if exists, _ := c.Git.BranchExists("feature"); !exists {
+		t.Error("branch with an open PR was deleted")
+	}
+	if !g.Has("feature") {
+		t.Error("branch with an open PR was dropped from the graph")
+	}
+}

@@ -203,6 +203,11 @@ func cleanMergedBranches(c *context.Context, g *graph.Graph, trunk string, confi
 	// branch carries on under a new one. While any PR for the name is open the
 	// branch is live, whatever its earlier PRs say. Unknown counts as open —
 	// refusing to delete is the safe direction to be wrong in.
+	//
+	// Such a branch is withdrawn from cleanup altogether, not merely struck
+	// from the forge's maps: the local tests below (ancestry, patch
+	// equivalence) know nothing of PRs and would still nominate it.
+	keep := map[string]bool{}
 	for name := range g.Branches {
 		old := mergedPRs[name]
 		if old == 0 {
@@ -215,8 +220,7 @@ func cleanMergedBranches(c *context.Context, g *graph.Graph, trunk string, confi
 		if answered && open == 0 {
 			continue
 		}
-		delete(mergedPRs, name)
-		delete(closedPRs, name)
+		keep[name] = true
 		if c.Quiet {
 			continue
 		}
@@ -241,6 +245,9 @@ func cleanMergedBranches(c *context.Context, g *graph.Graph, trunk string, confi
 		b := g.Branches[name]
 		if b == nil {
 			continue // already removed as part of an earlier reparent
+		}
+		if keep[name] {
+			continue
 		}
 
 		reason, landed := branchHasLanded(c, name, b, trunk, mergedPRs, forgeAnswered)
