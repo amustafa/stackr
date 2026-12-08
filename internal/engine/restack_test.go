@@ -689,3 +689,65 @@ func TestRestack_UntrackedFileInCurrentWorktree_DoesNotBlock(t *testing.T) {
 		t.Errorf("untracked scratch file disappeared: %v", err)
 	}
 }
+
+// A rebase git refuses to start for any other reason — here a pre-rebase hook
+// vetoing one branch — is not a resumable conflict either. Under skip-blocked
+// it must cost only that branch and its lineage, not the rest of the sweep.
+func TestRestack_RebaseRefusedToStart_SkipsAndContinues(t *testing.T) {
+	c, trunk := setupRestackStack(t)
+
+	// An independent branch on trunk that also needs restacking.
+	if err := c.Git.Checkout(trunk); err != nil {
+		t.Fatalf("checkout trunk: %v", err)
+	}
+	if err := Create(c, CreateOpts{Name: "w"}); err != nil {
+		t.Fatalf("create w: %v", err)
+	}
+	if _, err := c.Git.RunGitCapture("commit", "--allow-empty", "-m", "w"); err != nil {
+		t.Fatalf("commit on w: %v", err)
+	}
+	syncTip(t, c, "w")
+	if err := c.Git.Checkout(trunk); err != nil {
+		t.Fatalf("checkout trunk: %v", err)
+	}
+	if _, err := c.Git.RunGitCapture("commit", "--allow-empty", "-m", "trunk moves again"); err != nil {
+		t.Fatalf("advance trunk: %v", err)
+	}
+
+	hook := filepath.Join(c.Git.Dir, ".git", "hooks", "pre-rebase")
+	if err := os.MkdirAll(filepath.Dir(hook), 0o755); err != nil {
+		t.Fatalf("mkdir hooks: %v", err)
+	}
+	script := "#!/bin/sh\nif [ \"$2\" = a ]; then echo 'hook says no' >&2; exit 1; fi\n"
+	if err := os.WriteFile(hook, []byte(script), 0o755); err != nil {
+		t.Fatalf("write hook: %v", err)
+	}
+
+	aBefore, _ := c.Git.RevParse("a")
+	wBefore, _ := c.Git.RevParse("w")
+
+	c.Quiet = false
+	out := captureStdout(t, func() {
+		if err := Restack(c, RestackOpts{Branch: trunk, Upstack: true, SkipBlocked: true}); err != nil {
+			t.Fatalf("skip-blocked restack should not error when git refuses one rebase: %v", err)
+		}
+	})
+
+	if aAfter, _ := c.Git.RevParse("a"); aAfter != aBefore {
+		t.Error("branch `a` moved despite its rebase being refused")
+	}
+	if wAfter, _ := c.Git.RevParse("w"); wAfter == wBefore {
+		t.Error("branch `w` was not restacked; a refusal on `a` should not stop the sweep")
+	}
+	if !strings.Contains(out, "git refused to start the rebase") {
+		t.Errorf("expected the summary to say the rebase was refused, got:\n%s", out)
+	}
+	if c.Git.IsRebaseInProgress() || c.Store.HasRebaseState() {
+		t.Error("a rebase was left in progress; nothing should have started")
+	}
+
+	// Without skip-blocked the refusal still stops the run.
+	if err := Restack(c, RestackOpts{Branch: "a", Upstack: true}); err == nil {
+		t.Error("restack without skip-blocked succeeded past a refused rebase; want error")
+	}
+}
