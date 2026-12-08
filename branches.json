@@ -11,7 +11,7 @@
     "fix-stale-child-base": {
       "parentBranchName": "main",
       "parentBranchRevision": "c59dd5cfc12df06df477ee5fbf186159f2cff5c1",
-      "branchRevision": "b1f9395893676d82004fd15fa65d5e84a47f8dce",
+      "branchRevision": "1d0d49d3b58950354f252da3f8d0b2a05557c3d7",
       "children": []
     },
     "fix-sync-skip-unstartable-rebase": {
