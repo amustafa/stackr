@@ -291,3 +291,44 @@ func TestPinChildBases_LeavesABaseAheadOfTheTipAlone(t *testing.T) {
 		t.Fatalf("c's base moved to %s, want it left at b's tip %s", got, bTip)
 	}
 }
+
+// A squash whose commit is rejected has already reset the branch to its base.
+// The child bases pinned beforehand must survive that, or the retry — which
+// can no longer see the old tip — leaves the child's base stale and the
+// restack replays the parent's pre-squash commits.
+func TestSquash_CommitFailsThenRetry_ChildBaseStaysPinned(t *testing.T) {
+	c := setupSquashStack(t)
+	growParentBehindStackr(t, c.Git, "a", "b", "a1.txt")
+	if err := c.Git.Checkout("a"); err != nil {
+		t.Fatal(err)
+	}
+	aTip, _ := c.Git.RevParse("a")
+
+	hook := filepath.Join(c.Git.Dir, ".git", "hooks", "pre-commit")
+	if err := os.MkdirAll(filepath.Dir(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := Squash(c, SquashOpts{}); err == nil {
+		t.Fatal("squash succeeded despite a rejecting pre-commit hook")
+	}
+	if g, _ := c.Store.ReadGraph(); g.Branches["b"].ParentBranchRevision != aTip {
+		t.Fatalf("b's base after the failed squash is %s, want a's pre-squash tip %s",
+			g.Branches["b"].ParentBranchRevision, aTip)
+	}
+
+	if err := os.Remove(hook); err != nil {
+		t.Fatal(err)
+	}
+	if err := Squash(c, SquashOpts{Restack: true}); err != nil {
+		t.Fatalf("retried Squash --restack: %v", err)
+	}
+	if !sitsOnTip(c.Git, "a", "b") {
+		t.Fatal("b not restacked onto the squashed branch")
+	}
+	if n := commitCount(t, c.Git, "a", "b"); n != "2" {
+		t.Fatalf("b has %s commits over a, want its own 2", n)
+	}
+}

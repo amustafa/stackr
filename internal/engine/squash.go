@@ -89,8 +89,16 @@ func squashCurrent(c *context.Context, g *graph.Graph, branch string, opts Squas
 		fmt.Println(base.recoveryNote(branch, b.ParentBranchName))
 	}
 
+	// Persist the pins before the branch moves. The reset below is the point
+	// of no return for them: if the commit after it fails, the branch is left
+	// at its base, and a retry can no longer tell that a child's recorded base
+	// was behind the tip that used to be here. The pinned tip is a valid cut
+	// for the child whether or not the squash completes.
 	if tip, terr := c.Git.RevParse(branch); terr == nil {
 		pinChildBases(c, g, branch, tip)
+		if err := c.Store.WriteGraph(g); err != nil {
+			return err
+		}
 	}
 
 	if err := c.Git.RunGit("reset", "--soft", base.SHA); err != nil {
