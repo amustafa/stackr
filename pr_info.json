@@ -194,6 +194,13 @@
       "baseBranch": "main",
       "stackNumber": 27
     },
+    "fix-fold-keep": {
+      "number": 63,
+      "title": "fix(fold): carry commits over instead of squashing, and make --keep work",
+      "state": "OPEN",
+      "url": "https://github.com/amustafa/stackr/pull/63",
+      "baseBranch": "main"
+    },
     "fix-sync-skip-unstartable-rebase": {
       "number": 62,
       "title": "fix(restack): skip, don't abort, when git refuses to start a rebase during sync",
