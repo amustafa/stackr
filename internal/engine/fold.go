@@ -64,6 +64,13 @@ func Fold(c *context.Context, opts FoldOpts) error {
 		return fmt.Errorf("cannot fold into %s: it is frozen — `sr unfreeze %s` first", parent, parent)
 	}
 
+	// --keep leaves the current branch standing but hands it the parent's
+	// parent. Freezing pins exactly that pointer, and naming the branch does
+	// not lift the pin (ADR-0015).
+	if opts.KeepName && b.Frozen {
+		return fmt.Errorf("cannot fold --keep: %s is frozen and would be repointed — `sr unfreeze %s` first", current, current)
+	}
+
 	// The fold is a fast-forward of the survivor to the current tip, which is
 	// only meaningful when the current branch is built on the parent's tip.
 	// Restack it first if it isn't; a conflict then pauses as an ordinary
@@ -74,7 +81,13 @@ func Fold(c *context.Context, opts FoldOpts) error {
 	}
 	if !isStackedOn(c, current, parentRev) {
 		if err := Restack(c, RestackOpts{Branch: current, Only: true}); err != nil {
-			return fmt.Errorf("%w\nAfter `sr continue`, rerun `sr fold` to finish.", err)
+			// Only a paused restack has anything to continue; one that was
+			// refused outright (uncommitted changes, say) is fixed and the
+			// fold simply rerun.
+			if c.Store.HasRebaseState() {
+				return fmt.Errorf("%w\nAfter `sr continue`, rerun `sr fold` to finish.", err)
+			}
+			return err
 		}
 		// The restack rewrote revisions.
 		g, err = c.Store.ReadGraph()
@@ -106,6 +119,7 @@ func Fold(c *context.Context, opts FoldOpts) error {
 	// current branch or takes the parent's name over by rename. git refuses to
 	// delete a checked-out branch, so a worktree holding the parent is removed
 	// first (refusing if dirty), or moved onto trunk if it is the main checkout.
+	parentTracking := readBranchTracking(c, parent)
 	if err := removeWorktreeHolding(c, parent, g.TrunkName()); err != nil {
 		return err
 	}
@@ -119,6 +133,10 @@ func Fold(c *context.Context, opts FoldOpts) error {
 		if err := c.Git.RenameBranch(current, parent); err != nil {
 			return fmt.Errorf("renaming %s to %s: %w", current, parent, err)
 		}
+		// The rename carried the current branch's tracking config along with
+		// it; the survivor is the parent and must go on tracking what the
+		// parent tracked.
+		writeBranchTracking(c, parent, parentTracking)
 		survivor, removed = parent, current
 	}
 
@@ -140,6 +158,35 @@ func Fold(c *context.Context, opts FoldOpts) error {
 		}
 	}
 	return nil
+}
+
+// branchTrackingKeys are the per-branch git config keys that say where a
+// branch pulls from and pushes to.
+var branchTrackingKeys = []string{"remote", "merge", "pushRemote"}
+
+// readBranchTracking returns branch's tracking config, omitting unset keys.
+func readBranchTracking(c *context.Context, branch string) map[string]string {
+	out := map[string]string{}
+	for _, key := range branchTrackingKeys {
+		if v, err := c.Git.RunGitCapture("config", "--get", "branch."+branch+"."+key); err == nil && v != "" {
+			out[key] = v
+		}
+	}
+	return out
+}
+
+// writeBranchTracking makes branch's tracking config exactly tracking,
+// clearing any key it does not hold. Best effort: tracking config is a
+// convenience for raw git, and stackr pushes with explicit refspecs.
+func writeBranchTracking(c *context.Context, branch string, tracking map[string]string) {
+	for _, key := range branchTrackingKeys {
+		name := "branch." + branch + "." + key
+		if v, ok := tracking[key]; ok {
+			_, _ = c.Git.RunGitCapture("config", name, v)
+		} else {
+			_, _ = c.Git.RunGitCapture("config", "--unset", name)
+		}
+	}
 }
 
 // foldGraph rewires the graph for a fold of current into parent, where

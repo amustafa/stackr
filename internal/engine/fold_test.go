@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -320,4 +322,82 @@ func TestFold_CurrentChildrenStayStackedAfterKeep(t *testing.T) {
 		t.Fatal("d should still sit on c's tip after --keep")
 	}
 	wantSubjects(t, c, "c", "d", "d1", "d2")
+}
+
+// --keep repoints the current branch at its grandparent. Freezing pins a
+// branch's parent pointer even against an explicit request (ADR-0015).
+func TestFold_KeepOnFrozenCurrentRefused(t *testing.T) {
+	c := setupFoldStack(t)
+	g := readGraph(t, c)
+	g.Branches["c"].Frozen = true
+	if err := c.Store.WriteGraph(g); err != nil {
+		t.Fatal(err)
+	}
+	bTip := rev(t, c, "b")
+
+	err := Fold(c, FoldOpts{KeepName: true})
+	if err == nil || !strings.Contains(err.Error(), "frozen") {
+		t.Fatalf("Fold --keep on a frozen branch: err = %v, want refusal mentioning frozen", err)
+	}
+	if !branchExists(t, c, "b") || rev(t, c, "b") != bTip {
+		t.Fatal("b was changed despite the refusal")
+	}
+	if got := readGraph(t, c).Branches["c"].ParentBranchName; got != "b" {
+		t.Fatalf("c's parent = %s, want b", got)
+	}
+}
+
+// A restack that is refused before it starts leaves nothing to continue, so
+// the error must not send the user to `sr continue`.
+func TestFold_RestackRefusedOutright_NoContinueAdvice(t *testing.T) {
+	c := setupFoldStack(t)
+	if err := c.Git.Checkout("b"); err != nil {
+		t.Fatal(err)
+	}
+	squashCommit(t, c.Git, "b3.txt", "b3")
+	syncTip(t, c, "b")
+	if err := c.Git.Checkout("c"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(c.Git.Dir, "c1.txt"), []byte("in progress"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	err := Fold(c, FoldOpts{})
+	if err == nil {
+		t.Fatal("Fold over uncommitted changes succeeded; want error")
+	}
+	if strings.Contains(err.Error(), "sr continue") {
+		t.Fatalf("error advises `sr continue` with nothing paused: %v", err)
+	}
+	if !branchExists(t, c, "c") {
+		t.Fatal("c was removed despite the refusal")
+	}
+}
+
+// The default fold renames the current branch over the parent's name, and a
+// rename carries tracking config with it. The survivor is the parent, so it
+// must keep tracking what the parent tracked.
+func TestFold_DefaultSurvivorKeepsParentsTracking(t *testing.T) {
+	c := setupFoldStack(t)
+	for _, kv := range [][2]string{
+		{"branch.b.remote", "origin"}, {"branch.b.merge", "refs/heads/b"},
+		{"branch.c.remote", "origin"}, {"branch.c.merge", "refs/heads/c"},
+		{"branch.c.pushRemote", "fork"},
+	} {
+		if _, err := c.Git.RunGitCapture("config", kv[0], kv[1]); err != nil {
+			t.Fatalf("config %s: %v", kv[0], err)
+		}
+	}
+
+	if err := Fold(c, FoldOpts{}); err != nil {
+		t.Fatalf("Fold: %v", err)
+	}
+
+	if got, _ := c.Git.RunGitCapture("config", "--get", "branch.b.merge"); got != "refs/heads/b" {
+		t.Errorf("branch.b.merge = %q, want refs/heads/b", got)
+	}
+	if got, _ := c.Git.RunGitCapture("config", "--get", "branch.b.pushRemote"); got != "" {
+		t.Errorf("branch.b.pushRemote = %q, want unset (it was c's)", got)
+	}
 }
