@@ -1,0 +1,29 @@
+internal/engine/fold.go
+  s_ea9effc8ae3b5c::t_27faee8fe072c6 103,138
+  s_ea9effc8ae3b5c::t_de4a78cee93151 7,12-15,18-31,53-55,57-64,67-81,84-85,88-90,93-95,97,101-102,104-130,137,139-140,144-226
+README.md
+  s_ea9effc8ae3b5c::t_1366af7d4a3243 274,753,755-756
+internal/engine/fold_test.go
+  s_ea9effc8ae3b5c::t_1d9684b39ca631 165,186-190,192-198
+  s_ea9effc8ae3b5c::t_1374ed70106e6b 1-164,166-185,191,199-323
+codev/UBIQUITOUS_LANGUAGE.md
+  s_ea9effc8ae3b5c::t_1366af7d4a3243 100-101
+cmd/fold.go
+  s_ea9effc8ae3b5c::t_27faee8fe072c6 10-22,36
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5d03b9b4a75ef95e81a88a1b8c923886df75e2a2",
+  "prompts": {},
+  "sessions": {
+    "s_ea9effc8ae3b5c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e7a1dd2b-2b37-4263-8924-5ab569ac0bac",
+        "model": "claude-fable-5-1"
+      },
+      "human_author": "Adam Mustafa <amustafa@hiddenroad.com>"
+    }
+  }
+}
