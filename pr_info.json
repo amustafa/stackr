@@ -201,6 +201,13 @@
       "url": "https://github.com/amustafa/stackr/pull/63",
       "baseBranch": "main"
     },
+    "fix-stale-child-base": {
+      "number": 64,
+      "title": "fix(base): re-record a child's base before its parent's history is rewritten",
+      "state": "OPEN",
+      "url": "https://github.com/amustafa/stackr/pull/64",
+      "baseBranch": "main"
+    },
     "fix-sync-skip-unstartable-rebase": {
       "number": 62,
       "title": "fix(restack): skip, don't abort, when git refuses to start a rebase during sync",
