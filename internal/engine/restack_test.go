@@ -751,3 +751,60 @@ func TestRestack_RebaseRefusedToStart_SkipsAndContinues(t *testing.T) {
 		t.Error("restack without skip-blocked succeeded past a refused rebase; want error")
 	}
 }
+
+// When a skipped refusal leaves the run on another branch with tracked files
+// modified, git will not switch back. That must surface as an error naming
+// the branch, not as a successful sync that quietly moved HEAD.
+func TestRestack_CannotReturnToOriginalBranch_ReportsIt(t *testing.T) {
+	c, trunk := setupRestackStack(t)
+
+	// `c` tracks a file that `a` does not have, so switching c -> a while it
+	// is modified is something git refuses.
+	if err := c.Git.Checkout("c"); err != nil {
+		t.Fatalf("checkout c: %v", err)
+	}
+	commitFile(t, c, "only-on-c.txt", "committed", "c: add file")
+	syncTip(t, c, "c")
+
+	// An independent branch whose rebase the hook refuses, after dirtying
+	// that file.
+	if err := c.Git.Checkout(trunk); err != nil {
+		t.Fatalf("checkout trunk: %v", err)
+	}
+	if err := Create(c, CreateOpts{Name: "w"}); err != nil {
+		t.Fatalf("create w: %v", err)
+	}
+	if _, err := c.Git.RunGitCapture("commit", "--allow-empty", "-m", "w"); err != nil {
+		t.Fatalf("commit on w: %v", err)
+	}
+	syncTip(t, c, "w")
+	if err := c.Git.Checkout(trunk); err != nil {
+		t.Fatalf("checkout trunk: %v", err)
+	}
+	if _, err := c.Git.RunGitCapture("commit", "--allow-empty", "-m", "trunk moves again"); err != nil {
+		t.Fatalf("advance trunk: %v", err)
+	}
+	if err := c.Git.Checkout("a"); err != nil {
+		t.Fatalf("checkout a: %v", err)
+	}
+
+	hook := filepath.Join(c.Git.Dir, ".git", "hooks", "pre-rebase")
+	if err := os.MkdirAll(filepath.Dir(hook), 0o755); err != nil {
+		t.Fatalf("mkdir hooks: %v", err)
+	}
+	script := "#!/bin/sh\nif [ \"$2\" = w ]; then echo edited > only-on-c.txt; exit 1; fi\n"
+	if err := os.WriteFile(hook, []byte(script), 0o755); err != nil {
+		t.Fatalf("write hook: %v", err)
+	}
+
+	err := Restack(c, RestackOpts{Branch: trunk, Upstack: true, SkipBlocked: true})
+	if cur, _ := c.Git.CurrentBranch(); cur == "a" {
+		t.Fatalf("setup: the run ended back on a, so nothing stranded HEAD (err=%v)", err)
+	}
+	if err == nil {
+		t.Fatal("restack ended on another branch than it started on, yet reported success")
+	}
+	if !strings.Contains(err.Error(), "could not return to a") {
+		t.Errorf("error should name the branch it could not return to, got: %v", err)
+	}
+}
