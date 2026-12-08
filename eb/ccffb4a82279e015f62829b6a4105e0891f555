@@ -1,0 +1,22 @@
+internal/engine/restack.go
+  s_a87ea24bf2ee9d::t_951cbbc7b19fad 398-402,404-408,414
+internal/engine/restack_test.go
+  s_a87ea24bf2ee9d::t_e8afa6e4924c53 802
+  s_a87ea24bf2ee9d::t_951cbbc7b19fad 754-801,803-810
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "ebccffb4a82279e015f62829b6a4105e0891f555",
+  "prompts": {},
+  "sessions": {
+    "s_a87ea24bf2ee9d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "70ee1867-476f-4fbb-9104-6a3f7abca91a",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Adam Mustafa <amustafa@hiddenroad.com>"
+    }
+  }
+}
