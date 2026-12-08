@@ -17,7 +17,7 @@
     "fix-sync-skip-unstartable-rebase": {
       "parentBranchName": "main",
       "parentBranchRevision": "c59dd5cfc12df06df477ee5fbf186159f2cff5c1",
-      "branchRevision": "e83a8bf3dbfa1950426ec404e3d62377e0ef5319",
+      "branchRevision": "ebccffb4a82279e015f62829b6a4105e0891f555",
       "children": []
     },
     "main": {
