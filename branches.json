@@ -8,6 +8,12 @@
       "children": [],
       "description": "fold: preserve commits, honour --keep"
     },
+    "fix-stale-child-base": {
+      "parentBranchName": "main",
+      "parentBranchRevision": "c59dd5cfc12df06df477ee5fbf186159f2cff5c1",
+      "branchRevision": "9f0094aa5eeee5e6ff43b396ee8d3671e8ec1924",
+      "children": []
+    },
     "fix-sync-skip-unstartable-rebase": {
       "parentBranchName": "main",
       "parentBranchRevision": "898eac7a1c5f788352e0985d1986cc2e1427d0c1",
@@ -18,7 +24,8 @@
       "branchRevision": "c59dd5cfc12df06df477ee5fbf186159f2cff5c1",
       "children": [
         "fix-fold-keep",
-        "fix-sync-skip-unstartable-rebase"
+        "fix-sync-skip-unstartable-rebase",
+        "fix-stale-child-base"
       ],
       "isTrunk": true
     }
