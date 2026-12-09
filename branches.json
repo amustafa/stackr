@@ -14,17 +14,10 @@
       "branchRevision": "1d0d49d3b58950354f252da3f8d0b2a05557c3d7",
       "children": []
     },
-    "fix-sync-skip-unstartable-rebase": {
-      "parentBranchName": "main",
-      "parentBranchRevision": "c59dd5cfc12df06df477ee5fbf186159f2cff5c1",
-      "branchRevision": "ebccffb4a82279e015f62829b6a4105e0891f555",
-      "children": []
-    },
     "main": {
-      "branchRevision": "c59dd5cfc12df06df477ee5fbf186159f2cff5c1",
+      "branchRevision": "54b4603bd93f6888935fd0354fae019451fc4a51",
       "children": [
         "fix-fold-keep",
-        "fix-sync-skip-unstartable-rebase",
         "fix-stale-child-base"
       ],
       "isTrunk": true
