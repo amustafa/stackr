@@ -1,13 +1,6 @@
 {
   "version": 1,
   "branches": {
-    "fix-fold-keep": {
-      "parentBranchName": "main",
-      "parentBranchRevision": "54b4603bd93f6888935fd0354fae019451fc4a51",
-      "branchRevision": "3f4bde19a1102bdcf26016df3b546174283853e5",
-      "children": [],
-      "description": "fold: preserve commits, honour --keep"
-    },
     "fix-stale-child-base": {
       "parentBranchName": "main",
       "parentBranchRevision": "54b4603bd93f6888935fd0354fae019451fc4a51",
@@ -15,9 +8,8 @@
       "children": []
     },
     "main": {
-      "branchRevision": "54b4603bd93f6888935fd0354fae019451fc4a51",
+      "branchRevision": "01adeb38335a9aa52135775fd11aaab925315aba",
       "children": [
-        "fix-fold-keep",
         "fix-stale-child-base"
       ],
       "isTrunk": true
