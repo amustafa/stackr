@@ -401,3 +401,36 @@ func TestFold_DefaultSurvivorKeepsParentsTracking(t *testing.T) {
 		t.Errorf("branch.b.pushRemote = %q, want unset (it was c's)", got)
 	}
 }
+
+// The default fold deletes the parent's branch and then renames the current
+// one over it. If the rename fails the parent must be put back, or the graph
+// names a branch that no longer exists and the fold cannot be retried.
+func TestFold_RenameFails_ParentRestoredAndRetryable(t *testing.T) {
+	c := setupFoldStack(t)
+	bTip := rev(t, c, "b")
+	if _, err := c.Git.RunGitCapture("config", "branch.b.merge", "refs/heads/b"); err != nil {
+		t.Fatal(err)
+	}
+	lock := filepath.Join(c.Git.Dir, ".git", "refs", "heads", "c.lock")
+	if err := os.WriteFile(lock, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Fold(c, FoldOpts{}); err == nil {
+		t.Fatal("Fold succeeded with the current branch's ref locked; want error")
+	}
+	if !branchExists(t, c, "b") || rev(t, c, "b") != bTip {
+		t.Fatal("parent b was not restored at its old tip after the failed rename")
+	}
+	if got, _ := c.Git.RunGitCapture("config", "--get", "branch.b.merge"); got != "refs/heads/b" {
+		t.Errorf("branch.b.merge = %q after the failed fold, want refs/heads/b", got)
+	}
+
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	if err := Fold(c, FoldOpts{}); err != nil {
+		t.Fatalf("retried Fold: %v", err)
+	}
+	wantSubjects(t, c, "a", "b", "b1", "b2", "c1", "c2")
+}

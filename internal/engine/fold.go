@@ -131,6 +131,12 @@ func Fold(c *context.Context, opts FoldOpts) error {
 	removed := parent
 	if !opts.KeepName {
 		if err := c.Git.RenameBranch(current, parent); err != nil {
+			// The parent's branch is already gone and the graph still names
+			// it. Put it back where it was so the fold can simply be rerun
+			// once whatever blocked the rename is cleared.
+			if _, rerr := c.Git.RunGitCapture("branch", parent, parentRev); rerr == nil {
+				writeBranchTracking(c, parent, parentTracking)
+			}
 			return fmt.Errorf("renaming %s to %s: %w", current, parent, err)
 		}
 		// The rename carried the current branch's tracking config along with
