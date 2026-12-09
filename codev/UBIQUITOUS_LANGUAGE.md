@@ -97,7 +97,8 @@ The remote branch holds changes the local branch does not contain. The only cond
 _Avoid_: conflict (that's what happens during remediation, not the condition itself)
 
 **Fold**:
-Merge a branch into its parent. The branch is removed and its children are reparented to the parent.
+Combine a branch with its parent into one branch holding both sets of commits, the parent's first, unchanged — not squashed. By default the parent survives (its name, description, and context) and the branch is removed; with `--keep` the branch survives and the parent is removed. Children of whichever branch was removed are reparented to the survivor. Never into trunk.
+_Avoid_: merge (nothing is merged; the survivor is fast-forwarded to the branch's tip)
 
 **Absorb**:
 Distribute staged changes to the appropriate commits in the stack.
