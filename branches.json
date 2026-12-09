@@ -3,15 +3,15 @@
   "branches": {
     "fix-fold-keep": {
       "parentBranchName": "main",
-      "parentBranchRevision": "c59dd5cfc12df06df477ee5fbf186159f2cff5c1",
-      "branchRevision": "cbe8e44cf2dedb131dda248614cf20fae64dda03",
+      "parentBranchRevision": "54b4603bd93f6888935fd0354fae019451fc4a51",
+      "branchRevision": "3f4bde19a1102bdcf26016df3b546174283853e5",
       "children": [],
       "description": "fold: preserve commits, honour --keep"
     },
     "fix-stale-child-base": {
       "parentBranchName": "main",
-      "parentBranchRevision": "c59dd5cfc12df06df477ee5fbf186159f2cff5c1",
-      "branchRevision": "1d0d49d3b58950354f252da3f8d0b2a05557c3d7",
+      "parentBranchRevision": "54b4603bd93f6888935fd0354fae019451fc4a51",
+      "branchRevision": "c85c0be9f673fce75f43769be79525ef08fc382a",
       "children": []
     },
     "main": {
