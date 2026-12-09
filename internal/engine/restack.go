@@ -318,6 +318,23 @@ func restackBranches(c *context.Context, branches []string, origBranch string, s
 				// it never started at all (a precondition fatal). Only the
 				// former is a genuine, resumable conflict.
 				if !c.Git.IsRebaseInProgress() {
+					if skipBlocked {
+						// Nothing started, so the branch is exactly where it
+						// was: leave it and its lineage, keep sweeping. The
+						// up-front check can be out of date by now — a rebase
+						// earlier in this run can leave tracked files modified
+						// (filters, case-colliding paths) — so look again and
+						// let the remaining branches here skip without each
+						// provoking the same refusal.
+						reason := "git refused to start the rebase: " + firstLine(out, err.Error())
+						if dirty, derr := c.Git.HasUncommittedChanges(); derr == nil && dirty {
+							reason = fmt.Sprintf("uncommitted changes in worktree %s", curRoot)
+							curBlocked = &reason
+						}
+						blocked[name] = true
+						skipped = append(skipped, skippedBranch{name, reason})
+						continue
+					}
 					_ = c.Store.WriteGraph(g)
 					return fmt.Errorf("cannot restack %s onto %s: %w", name, b.ParentBranchName, err)
 				}
@@ -378,15 +395,23 @@ func restackBranches(c *context.Context, branches []string, origBranch string, s
 		return err
 	}
 
-	// Return to original branch.
+	// Return to original branch. This can fail when a rebase in this run left
+	// tracked files modified: git will not switch away over them. The summary
+	// still stands — those branches did move — but ending on a different
+	// branch than the run started on must not pass for success.
+	var restoreErr error
 	if origBranch != "" {
-		_ = c.Git.CheckoutQuiet(origBranch)
+		if err := c.Git.CheckoutQuiet(origBranch); err != nil {
+			if cur, _ := c.Git.CurrentBranch(); cur != origBranch {
+				restoreErr = fmt.Errorf("restack finished, but could not return to %s (now on %s): %w", origBranch, cur, err)
+			}
+		}
 	}
 
 	if !c.Quiet {
 		printRestackSummary(restacked, current, skipped, skipBlocked)
 	}
-	return nil
+	return restoreErr
 }
 
 // printRestackSummary closes the restack with an accounting of every branch
@@ -438,6 +463,17 @@ func plural(n int, one, many string) string {
 		return fmt.Sprintf("%d %s", n, one)
 	}
 	return fmt.Sprintf("%d %s", n, many)
+}
+
+// firstLine returns the first non-blank line of s, or fallback when there is
+// none.
+func firstLine(s, fallback string) string {
+	for _, line := range strings.Split(s, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			return line
+		}
+	}
+	return fallback
 }
 
 // conflictReason words a merge conflict for the restack summary, naming the
