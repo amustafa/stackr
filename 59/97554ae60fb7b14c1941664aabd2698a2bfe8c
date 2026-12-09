@@ -1,0 +1,21 @@
+internal/engine/fold_test.go
+  s_a87ea24bf2ee9d::t_eea720e836e584 404-436
+internal/engine/fold.go
+  s_a87ea24bf2ee9d::t_90af05db55c377 134-139
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "5997554ae60fb7b14c1941664aabd2698a2bfe8c",
+  "prompts": {},
+  "sessions": {
+    "s_a87ea24bf2ee9d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "70ee1867-476f-4fbb-9104-6a3f7abca91a",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Adam Mustafa <amustafa@hiddenroad.com>"
+    }
+  }
+}
