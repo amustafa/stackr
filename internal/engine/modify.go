@@ -59,6 +59,9 @@ func Modify(c *context.Context, opts ModifyOpts) error {
 			return err
 		}
 	} else {
+		if tip, terr := c.Git.RevParse(current); terr == nil {
+			pinChildBases(c, g, current, tip)
+		}
 		commitOpts.Amend = true
 		if opts.Message == "" {
 			commitOpts.NoEdit = true
