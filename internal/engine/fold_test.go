@@ -434,3 +434,48 @@ func TestFold_RenameFails_ParentRestoredAndRetryable(t *testing.T) {
 	}
 	wantSubjects(t, c, "a", "b", "b1", "b2", "c1", "c2")
 }
+
+// The parent's tip is read before a restack that can run hooks and take a
+// while. If the parent gains a commit in that window, deleting it by name
+// would orphan the commit: the fold must refuse and leave it in place.
+func TestFold_ParentMovesDuringFold_RefusedAndKept(t *testing.T) {
+	c := setupFoldStack(t)
+
+	// Advance b so that c needs a restack before it can be folded.
+	if err := c.Git.Checkout("b"); err != nil {
+		t.Fatal(err)
+	}
+	squashCommit(t, c.Git, "b3.txt", "b3")
+	syncTip(t, c, "b")
+	if err := c.Git.Checkout("c"); err != nil {
+		t.Fatal(err)
+	}
+
+	hook := filepath.Join(c.Git.Dir, ".git", "hooks", "pre-rebase")
+	if err := os.MkdirAll(filepath.Dir(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\n" +
+		"new=$(git commit-tree -p refs/heads/b -m 'landed mid-fold' 'refs/heads/b^{tree}') || exit 0\n" +
+		"git update-ref refs/heads/b \"$new\"\n"
+	if err := os.WriteFile(hook, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	err := Fold(c, FoldOpts{})
+	if err == nil {
+		t.Fatal("Fold succeeded although the parent moved underneath it; want error")
+	}
+	if !strings.Contains(err.Error(), "moved during the fold") {
+		t.Errorf("error = %q, want it to say the parent moved", err)
+	}
+	if !branchExists(t, c, "b") {
+		t.Fatal("parent b was deleted")
+	}
+	if got, _ := c.Git.RunGitCapture("log", "-1", "--format=%s", "b"); got != "landed mid-fold" {
+		t.Errorf("b tip subject = %q, want the commit that landed mid-fold", got)
+	}
+	if !branchExists(t, c, "c") {
+		t.Error("current branch c is gone after a refused fold")
+	}
+}

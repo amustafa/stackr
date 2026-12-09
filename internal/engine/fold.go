@@ -123,9 +123,18 @@ func Fold(c *context.Context, opts FoldOpts) error {
 	if err := removeWorktreeHolding(c, parent, g.TrunkName()); err != nil {
 		return err
 	}
-	if err := c.Git.DeleteBranchQuiet(parent); err != nil {
+	// Delete the parent only if it still sits where the fold measured it:
+	// anything that landed on it since (a hook, another terminal) is not in
+	// the current branch and would be orphaned with the name. update-ref
+	// makes the comparison and the deletion one atomic step.
+	if _, err := c.Git.RunGitCapture("update-ref", "-d", "refs/heads/"+parent, parentRev); err != nil {
+		if now, rerr := c.Git.RevParse(parent); rerr == nil && now != parentRev {
+			return fmt.Errorf("%s moved during the fold (%.7s → %.7s); nothing was folded — rerun `sr fold`", parent, parentRev, now)
+		}
 		return fmt.Errorf("removing branch %s: %w", parent, err)
 	}
+	// update-ref leaves the branch's config section behind; `branch -D` did not.
+	_, _ = c.Git.RunGitCapture("config", "--remove-section", "branch."+parent)
 
 	survivor := current
 	removed := parent
