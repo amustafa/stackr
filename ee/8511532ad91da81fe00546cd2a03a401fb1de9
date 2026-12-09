@@ -1,0 +1,27 @@
+internal/engine/base.go
+  s_4b16f3331ed7bb::t_33062e1d3361ac 253-283
+internal/engine/modify.go
+  s_4b16f3331ed7bb::t_914f1fccaef011 62-64
+internal/engine/restack.go
+  s_4b16f3331ed7bb::t_eec72fc8cfbaad 249-252
+internal/engine/squash.go
+  s_4b16f3331ed7bb::t_3fbac780ccf83f 92-95
+internal/engine/squash_test.go
+  s_4b16f3331ed7bb::t_c786dfff1f7a9a 196-293
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "ee8511532ad91da81fe00546cd2a03a401fb1de9",
+  "prompts": {},
+  "sessions": {
+    "s_4b16f3331ed7bb": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6537b94d-7510-4968-9066-cbf1bcfaf9e3",
+        "model": "unknown"
+      },
+      "human_author": "Adam Mustafa <amustafa@hiddenroad.com>"
+    }
+  }
+}
