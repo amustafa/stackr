@@ -3,8 +3,8 @@
   "branches": {
     "fix-stale-child-base": {
       "parentBranchName": "main",
-      "parentBranchRevision": "54b4603bd93f6888935fd0354fae019451fc4a51",
-      "branchRevision": "c85c0be9f673fce75f43769be79525ef08fc382a",
+      "parentBranchRevision": "01adeb38335a9aa52135775fd11aaab925315aba",
+      "branchRevision": "4aafee525f835805bf3c06c8285cc5de54d8792f",
       "children": []
     },
     "main": {
