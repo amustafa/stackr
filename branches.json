@@ -2,17 +2,9 @@
   "version": 1,
   "branches": {
     "main": {
-      "branchRevision": "c169d744a3b69ffb8bf0c5ebf6c4d19009251e06",
-      "children": [
-        "reorder-editor"
-      ],
+      "branchRevision": "7fe7fe38cd6ba6f0f87886e2738d7e0fd1e48ec3",
+      "children": [],
       "isTrunk": true
-    },
-    "reorder-editor": {
-      "parentBranchName": "main",
-      "parentBranchRevision": "c169d744a3b69ffb8bf0c5ebf6c4d19009251e06",
-      "branchRevision": "03d65a4251f6a77011c8b169df2f38c64c27ebc8",
-      "children": []
     }
   }
 }
