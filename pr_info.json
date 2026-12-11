@@ -259,6 +259,13 @@
       "baseBranch": "gh-stacks-api",
       "stackNumber": 28
     },
+    "reorder-editor": {
+      "number": 65,
+      "title": "feat(reorder): reorder the downstack from an editor or from arguments",
+      "state": "OPEN",
+      "url": "https://github.com/amustafa/stackr/pull/65",
+      "baseBranch": "main"
+    },
     "restack-already-current-summary": {
       "number": 54,
       "title": "feat(restack): account for already-current branches in the summary",
