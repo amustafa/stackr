@@ -206,7 +206,7 @@ func reorderFile(plan reorderPlan) string {
 #
 # Every branch must stay in the list exactly once — a missing, repeated or
 # unknown name is an error and changes nothing.
-# Lines starting with # are ignored. Delete every line to cancel.
+# Lines starting with "# " are ignored. Delete every line to cancel.
 `)
 	return sb.String()
 }
@@ -214,11 +214,15 @@ func reorderFile(plan reorderPlan) string {
 // parseReorderFile returns the non-comment, non-blank lines, trimmed. Each
 // line is kept whole: a line holding more than a branch name is for
 // validateReorder to reject, not for the parser to guess at.
+//
+// A comment is "#" followed by a space, or a bare "#". Git allows a branch
+// to be named "#topic" but never to contain a space, so the space is what
+// tells the two apart.
 func parseReorderFile(text string) []string {
 	var out []string
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
+		if line == "" || line == "#" || strings.HasPrefix(line, "# ") {
 			continue
 		}
 		out = append(out, line)

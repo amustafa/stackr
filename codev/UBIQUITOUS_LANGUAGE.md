@@ -75,7 +75,7 @@ The branch a **Move** makes the new parent. May be **Trunk**, an ancestor, or a 
 _Avoid_: base, destination, onto (`--onto` is the flag that names it, not the concept)
 
 **Reorder**:
-Change the order of the branches in the current branch's **Downstack** — the current branch and everything below it, down to but never including **Trunk**. The user is shown that linear list and hands back a permutation of it; anything other than a permutation is an error and changes nothing. Like **Move**, it is a single graph repoint followed by a **Restack**. Branches outside the list — the current branch's **Upstack** and any side branches — keep the parent they had by name. A **Frozen** branch and everything below it are shown but fixed in place: only the branches above the highest frozen one can be reordered. Aborting a paused Reorder abandons the restack, not the new order: the graph keeps the order asked for and the affected branches are left needing a **Restack**.
+Change the order of the branches in the current branch's **Downstack**, never including **Trunk**, by handing back a permutation of that list. Like **Move**, a graph repoint followed by a **Restack**; a **Frozen** branch and everything below it keep their place.
 _Avoid_: shuffle, rearrange; rebase -i (that reorders commits, not branches)
 
 **Get**:

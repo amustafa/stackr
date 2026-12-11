@@ -247,3 +247,50 @@ func TestMergeGraphsChildrenUnion(t *testing.T) {
 		t.Fatal("missing feat-c in main's children")
 	}
 }
+
+// Repointed says the recorded cut point is still waiting to be replayed onto
+// the parent, so it travels with the parent that the merge accepts. A merge
+// that only brings in an unrelated change must not clear it.
+func TestMergeGraphsRepointedFollowsAcceptedParent(t *testing.T) {
+	build := func(parent string, repointed bool, desc string) []byte {
+		g := graph.New()
+		g.AddTrunk("main", "r0")
+		g.AddBranch("a", "main", "r0", "ra")
+		g.AddBranch("b", "a", "ra", "rb")
+		g.AddBranch("c", "b", "rb", "rc")
+		if parent != "b" {
+			g.Branches["b"].Children = nil
+			g.Branches[parent].Children = append(g.Branches[parent].Children, "c")
+			g.Branches["c"].ParentBranchName = parent
+		}
+		g.Branches["c"].Repointed = repointed
+		g.Branches["c"].Description = desc
+		data, err := json.Marshal(g)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+
+	t.Run("local move survives a remote description change", func(t *testing.T) {
+		merged, err := mergeGraphs(build("b", false, ""), build("a", true, ""), build("b", false, "remote words"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := merged.Branches["c"]
+		if c.ParentBranchName != "a" || !c.Repointed {
+			t.Errorf("c = parent %q repointed %v, want parent a still marked repointed", c.ParentBranchName, c.Repointed)
+		}
+	})
+
+	t.Run("remote move brings its mark", func(t *testing.T) {
+		merged, err := mergeGraphs(build("b", false, ""), build("b", false, ""), build("a", true, ""))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := merged.Branches["c"]
+		if c.ParentBranchName != "a" || !c.Repointed {
+			t.Errorf("c = parent %q repointed %v, want parent a marked repointed", c.ParentBranchName, c.Repointed)
+		}
+	})
+}

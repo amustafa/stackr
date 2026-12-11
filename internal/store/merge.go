@@ -191,10 +191,15 @@ func mergeBranchFields(base, local, remote *graph.BranchState) *graph.BranchStat
 	)
 
 	// ParentBranchRevision: take the version that matches the accepted parent.
+	// Repointed travels with it: it says whether that cut point is still
+	// waiting to be replayed onto that parent, and dropping it would let the
+	// next restack take the ancestry shortcut and overwrite the cut.
 	if result.ParentBranchName == local.ParentBranchName {
 		result.ParentBranchRevision = local.ParentBranchRevision
+		result.Repointed = local.Repointed
 	} else {
 		result.ParentBranchRevision = remote.ParentBranchRevision
+		result.Repointed = remote.Repointed
 	}
 
 	// BranchRevision: take whichever side changed it; if both changed, take remote.

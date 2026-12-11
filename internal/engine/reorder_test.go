@@ -436,3 +436,58 @@ func TestMoveNoRestack_LaterRestackReplaysOwnCommitsOnly(t *testing.T) {
 	wantFiles(t, c, "c", trunk, "a.txt", "c.txt")
 	wantNoRepointed(t, c)
 }
+
+// An empty branch has the same tip as the branch below it. Reordered to sit
+// under that branch, it must not be taken as evidence that the branch was
+// built on it: a keeps its own commit.
+func TestReorder_EmptyBranchBelowItsOldParent_KeepsCommits(t *testing.T) {
+	c, trunk := newBaseRepo(t)
+	if err := Create(c, CreateOpts{Name: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	commitFile(t, c, "a.txt", "from a", "a: work")
+	syncTip(t, c, "a")
+	if err := Create(c, CreateOpts{Name: "b"}); err != nil { // no commits of its own
+		t.Fatal(err)
+	}
+	if err := Create(c, CreateOpts{Name: "c"}); err != nil {
+		t.Fatal(err)
+	}
+	commitFile(t, c, "c.txt", "from c", "c: work")
+	syncTip(t, c, "c")
+
+	if err := Reorder(c, ReorderOpts{Order: []string{"a", "b", "c"}}); err != nil {
+		t.Fatalf("Reorder: %v", err)
+	}
+
+	wantChain(t, c, "a", "a", "b", "c", trunk)
+	wantFiles(t, c, "c", trunk, "c.txt")
+	wantFiles(t, c, "b", trunk, "c.txt")
+	wantFiles(t, c, "a", trunk, "a.txt", "c.txt")
+	wantNoRepointed(t, c)
+}
+
+// Git allows a branch named "#topic". It is a line in the list, not a comment.
+func TestReorder_BranchNameStartingWithHash(t *testing.T) {
+	c, trunk := newBaseRepo(t)
+	for _, n := range []string{"a", "#topic"} {
+		if err := Create(c, CreateOpts{Name: n}); err != nil {
+			t.Fatalf("create %s: %v", n, err)
+		}
+		commitFile(t, c, strings.TrimPrefix(n, "#")+".txt", "from "+n, n+": work")
+		syncTip(t, c, n)
+	}
+
+	unchanged := func(initial string) (string, error) { return initial, nil }
+	if err := Reorder(c, ReorderOpts{Edit: unchanged}); err != nil {
+		t.Fatalf("saving the list unchanged: %v", err)
+	}
+	wantChain(t, c, "#topic", "#topic", "a", trunk)
+
+	swap := func(string) (string, error) { return "# a note\n#\na\n#topic\n", nil }
+	if err := Reorder(c, ReorderOpts{Edit: swap}); err != nil {
+		t.Fatalf("Reorder: %v", err)
+	}
+	wantChain(t, c, "a", "a", "#topic", trunk)
+	wantFiles(t, c, "#topic", trunk, "topic.txt")
+}
