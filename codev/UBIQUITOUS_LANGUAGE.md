@@ -74,6 +74,10 @@ The branch a **Move** relocates. Defaults to the current branch. May not be **Tr
 The branch a **Move** makes the new parent. May be **Trunk**, an ancestor, or a branch in another stack; may be **Frozen**. May never be the **Move Source** itself, any branch in the source's **Upstack** (which would make the graph cyclic), or the source's existing parent (which would do nothing).
 _Avoid_: base, destination, onto (`--onto` is the flag that names it, not the concept)
 
+**Reorder**:
+Change the order of the branches in the current branch's **Downstack** — the current branch and everything below it, down to but never including **Trunk**. The user is shown that linear list and hands back a permutation of it; anything other than a permutation is an error and changes nothing. Like **Move**, it is a single graph repoint followed by a **Restack**. Branches outside the list — the current branch's **Upstack** and any side branches — keep the parent they had by name. A **Frozen** branch and everything below it are shown but fixed in place: only the branches above the highest frozen one can be reordered. Aborting a paused Reorder abandons the restack, not the new order: the graph keeps the order asked for and the affected branches are left needing a **Restack**.
+_Avoid_: shuffle, rearrange; rebase -i (that reorders commits, not branches)
+
 **Get**:
 Pull branches from remote along the dependency path. Syncs trunk→target, then locally-existing upstack branches. Does not restack. Handles divergence by prompting or forcing. Can pause mid-walk on merge conflicts for `sr continue`.
 _Avoid_: pull, fetch (those are git operations)

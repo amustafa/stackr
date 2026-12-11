@@ -136,6 +136,7 @@ func continueRebase(c *context.Context) error {
 			if err == nil {
 				b.BranchRevision = newRev
 				b.ParentBranchRevision = parentRev
+				b.Repointed = false
 			}
 		}
 		if err := c.Store.WriteGraph(g); err != nil {
@@ -145,10 +146,9 @@ func continueRebase(c *context.Context) error {
 
 	if len(rs.Pending) > 0 {
 		// Resuming a paused restack: no branch here was named explicitly, so the
-		// frozen wall applies to all of them. Nor is any of them freshly
-		// repointed — a move's repointed branch is rebased first, so by the time
-		// anything is pending it has already been replayed onto its new parent.
-		err := restackBranches(c, rs.Pending, rs.OrigBranch, false, nil, nil)
+		// frozen wall applies to all of them. Branches still waiting to be
+		// replayed onto a new parent carry that mark in the graph.
+		err := restackBranches(c, rs.Pending, rs.OrigBranch, false, nil)
 		if err != nil {
 			return err
 		}

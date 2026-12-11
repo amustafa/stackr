@@ -10,6 +10,11 @@ type BranchState struct {
 	Children             []string `json:"children"`
 	IsTrunk              bool     `json:"isTrunk,omitempty"`
 	Frozen               bool                          `json:"frozen,omitempty"`
+	// Repointed marks a branch whose parent was changed in the graph (by a
+	// move or a reorder) and whose commits have not yet been replayed onto
+	// that parent. Until they are, "the parent's tip is in its history" proves
+	// nothing about whether it is stacked. Cleared by the restack that replays it.
+	Repointed            bool                          `json:"repointed,omitempty"`
 	Description          string                        `json:"description,omitempty"`
 	Context              []BranchContext               `json:"context,omitempty"`
 	CommitContexts       map[string][]BranchContext    `json:"commitContexts,omitempty"`
