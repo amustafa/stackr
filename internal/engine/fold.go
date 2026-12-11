@@ -79,7 +79,10 @@ func Fold(c *context.Context, opts FoldOpts) error {
 	if err != nil {
 		return fmt.Errorf("cannot resolve parent %s: %w", parent, err)
 	}
-	if !isStackedOn(c, current, parentRev) {
+	// A repointed branch is not stacked however its history looks: it still
+	// carries its old parents' commits, and folding would hand them to the
+	// survivor.
+	if b.Repointed || !isStackedOn(c, current, parentRev) {
 		if err := Restack(c, RestackOpts{Branch: current, Only: true}); err != nil {
 			// Only a paused restack has anything to continue; one that was
 			// refused outright (uncommitted changes, say) is fixed and the

@@ -307,6 +307,10 @@ func NeedsRestack(c *context.Context, g *graph.Graph, branch string) bool {
 	if b == nil || b.IsTrunk {
 		return false
 	}
+	// Repointed and not yet replayed: ancestry says nothing about it.
+	if b.Repointed {
+		return true
+	}
 	parentRev, err := c.Git.RevParse(b.ParentBranchName)
 	if err != nil {
 		return false

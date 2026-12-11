@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/amustafa/stackr/internal/context"
+	"github.com/amustafa/stackr/internal/graph"
 	"github.com/amustafa/stackr/internal/store"
 )
 
@@ -110,6 +111,18 @@ func Restack(c *context.Context, opts RestackOpts) error {
 		return nil
 	}
 
+	// A branch below the scope that was repointed and never replayed still
+	// holds its old parents' commits. Replaying anything onto it in that
+	// state makes git drop the commits it already contains as duplicates —
+	// and they are then gone from both branches once it is finally replayed.
+	// Such ancestors are prerequisites, whatever scope was asked for.
+	if pending := pendingRepointedAncestors(g, toRestack); len(pending) > 0 {
+		if !c.Quiet {
+			fmt.Printf("Also restacking %s: repointed and not yet replayed, and everything above depends on it\n", strings.Join(pending, ", "))
+		}
+		toRestack = append(pending, toRestack...)
+	}
+
 	// Remember where we are.
 	origBranch, _ := c.Git.CurrentBranch()
 
@@ -123,6 +136,30 @@ func Restack(c *context.Context, opts RestackOpts) error {
 	}
 
 	return restackBranches(c, toRestack, origBranch, opts.SkipBlocked, exempt)
+}
+
+// pendingRepointedAncestors returns the branches below scope's first branch,
+// from the lowest one still marked Repointed upward (parents first), that are
+// not already in scope. Empty when nothing below is waiting to be replayed.
+func pendingRepointedAncestors(g *graph.Graph, scope []string) []string {
+	inScope := make(map[string]bool, len(scope))
+	for _, name := range scope {
+		inScope[name] = true
+	}
+	lineage := g.Downstack(scope[0]) // scope[0], its parent, ..., trunk
+	lowest := 0
+	for i := 1; i < len(lineage); i++ {
+		if b := g.Branches[lineage[i]]; b != nil && !b.IsTrunk && b.Repointed {
+			lowest = i
+		}
+	}
+	var out []string
+	for i := lowest; i >= 1; i-- {
+		if !inScope[lineage[i]] {
+			out = append(out, lineage[i])
+		}
+	}
+	return out
 }
 
 // skippedBranch records a branch that could not be cleanly restacked.

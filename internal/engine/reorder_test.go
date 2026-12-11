@@ -329,6 +329,10 @@ func TestReorder_DirtyWorktree_OrderRecorded_RestackFinishes(t *testing.T) {
 		t.Error("rebase state was left behind although no rebase started")
 	}
 	wantChain(t, c, "b", "b", "c", "a", trunk)
+	g, _ := c.Store.ReadGraph()
+	if !NeedsRestack(c, g, "c") {
+		t.Error("c is not reported as needing a restack although it was repointed and never replayed")
+	}
 
 	if _, err := c.Git.RunGitCapture("checkout", "--", "c.txt"); err != nil {
 		t.Fatal(err)
@@ -490,4 +494,77 @@ func TestReorder_BranchNameStartingWithHash(t *testing.T) {
 	}
 	wantChain(t, c, "a", "a", "#topic", trunk)
 	wantFiles(t, c, "#topic", trunk, "topic.txt")
+}
+
+// refusedReorder reorders a clean stack while a tracked file is modified, so
+// the order is recorded but nothing is replayed, then cleans up.
+func refusedReorder(t *testing.T, c *context.Context, file string, order ...string) {
+	t.Helper()
+	path := filepath.Join(c.Git.Dir, file)
+	if err := os.WriteFile(path, []byte("uncommitted edit"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := Reorder(c, ReorderOpts{Order: order}); err == nil {
+		t.Fatal("Reorder succeeded over uncommitted changes; want the restack refused")
+	}
+	if _, err := c.Git.RunGitCapture("checkout", "--", file); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A second reorder while the first one's replay is still pending must replay
+// the pending lower branches first. Replaying a and b onto a d that still
+// holds their commits would make git drop them as duplicates, and they would
+// be gone from every branch once d was finally replayed.
+func TestReorder_SecondReorderWhileFirstIsPending_KeepsCommits(t *testing.T) {
+	c, trunk := newMoveStack(t)
+	if err := Create(c, CreateOpts{Name: "d"}); err != nil {
+		t.Fatal(err)
+	}
+	commitFile(t, c, "d.txt", "from d", "d: work")
+	syncTip(t, c, "d")
+
+	refusedReorder(t, c, "d.txt", "a", "b", "d", "c") // trunk <- c <- d <- b <- a, nothing replayed
+	if err := c.Git.Checkout("a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Reorder(c, ReorderOpts{Order: []string{"b", "a", "d", "c"}}); err != nil {
+		t.Fatalf("second Reorder: %v", err)
+	}
+
+	wantChain(t, c, "b", "b", "a", "d", "c", trunk)
+	wantFiles(t, c, "c", trunk, "c.txt")
+	wantFiles(t, c, "d", trunk, "c.txt", "d.txt")
+	wantFiles(t, c, "a", trunk, "a.txt", "c.txt", "d.txt")
+	wantFiles(t, c, "b", trunk, "a.txt", "b.txt", "c.txt", "d.txt")
+	wantNoRepointed(t, c)
+}
+
+// The same prerequisite holds for any restack, whatever its scope: asking for
+// only the top branch still replays the repointed branch underneath it first.
+func TestRestack_Only_ReplaysPendingRepointedAncestorFirst(t *testing.T) {
+	c, trunk := newMoveStack(t)
+	refusedReorder(t, c, "c.txt", "b", "c", "a") // trunk <- a <- c <- b, nothing replayed
+
+	if err := Restack(c, RestackOpts{Branch: "b", Only: true}); err != nil {
+		t.Fatalf("Restack: %v", err)
+	}
+
+	wantFiles(t, c, "c", trunk, "a.txt", "c.txt")
+	wantFiles(t, c, "b", trunk, "a.txt", "b.txt", "c.txt")
+	wantNoRepointed(t, c)
+}
+
+// Folding a branch that was repointed but never replayed must replay it
+// first: its history still holds the old parent's commits, and the survivor
+// must not inherit them.
+func TestFold_RepointedBranchIsReplayedFirst(t *testing.T) {
+	c, trunk := newMoveStack(t)
+	refusedReorder(t, c, "c.txt", "b", "c", "a") // trunk <- a <- c <- b, nothing replayed
+
+	if err := Fold(c, FoldOpts{}); err != nil { // on c: fold c into a
+		t.Fatalf("Fold: %v", err)
+	}
+
+	wantFiles(t, c, "a", trunk, "a.txt", "c.txt")
 }
