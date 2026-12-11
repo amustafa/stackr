@@ -1,0 +1,29 @@
+internal/engine/base.go
+  s_a87ea24bf2ee9d::t_999f2925e51224 269-273,277
+internal/engine/reorder.go
+  s_a87ea24bf2ee9d::t_999f2925e51224 209,217-220,225
+internal/store/merge.go
+  s_a87ea24bf2ee9d::t_999f2925e51224 194-196,199,202
+internal/store/merge_test.go
+  s_a87ea24bf2ee9d::t_999f2925e51224 250-296
+internal/engine/reorder_test.go
+  s_a87ea24bf2ee9d::t_999f2925e51224 439-493
+codev/UBIQUITOUS_LANGUAGE.md
+  s_a87ea24bf2ee9d::t_bbf7f011d5a207 78
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "850731f43009b6d2ecf2c8553aca7a5296a20d16",
+  "prompts": {},
+  "sessions": {
+    "s_a87ea24bf2ee9d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "70ee1867-476f-4fbb-9104-6a3f7abca91a",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Adam Mustafa <amustafa@hiddenroad.com>"
+    }
+  }
+}
