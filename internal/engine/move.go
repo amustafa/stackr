@@ -77,6 +77,13 @@ func Move(c *context.Context, opts MoveOpts) error {
 	}
 	g.Branches[onto].Children = append(g.Branches[onto].Children, source)
 	b.ParentBranchName = onto
+	// Marked until its commits are replayed: when the target is one of
+	// source's own ancestors, the new parent's tip is already in source's
+	// history (reached via the old parent), and a restack would otherwise
+	// conclude source is stacked and leave the intervening commits in place.
+	// The mark lives in the graph so it also covers --no-restack and a
+	// restack that fails before it reaches the branch.
+	b.Repointed = true
 
 	if err := c.Store.WriteGraph(g); err != nil {
 		return err
@@ -97,12 +104,7 @@ func Move(c *context.Context, opts MoveOpts) error {
 	// duplicated. Naming source as the subject exempts it from the frozen wall,
 	// which is harmless because ValidateMoveSource already rejected a frozen
 	// source outright.
-	//
-	// Repointed is what makes the delegation correct when the target is one of
-	// source's own ancestors: without it, restack sees the new parent's tip in
-	// source's history (reached via the old parent), concludes source is already
-	// stacked, and silently leaves the intervening commits in place.
-	return Restack(c, RestackOpts{Branch: source, Upstack: true, Repointed: source})
+	return Restack(c, RestackOpts{Branch: source, Upstack: true})
 }
 
 // ValidateMoveSource reports whether a branch may be the subject of a move.

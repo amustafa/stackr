@@ -266,10 +266,15 @@ func reconcileBase(c *context.Context, g *graph.Graph, name, why string, candida
 // A base that is not behind tip is left alone. `sr move` deliberately leaves a
 // branch pointing at its old cut point, which can sit above the new parent's
 // tip, until the restack that replays it.
+//
+// A repointed child is left alone outright. It was not built on this parent,
+// so finding the parent's tip in its history is coincidence, not evidence —
+// an empty branch reordered below the one it used to sit on shares that
+// branch's tip exactly — and pinning would cut away the child's own commits.
 func pinChildBases(c *context.Context, g *graph.Graph, branch, tip string) {
 	for _, child := range g.ChildrenOf(branch) {
 		cb := g.Branches[child]
-		if cb == nil || cb.ParentBranchRevision == tip || !isStackedOn(c, child, tip) {
+		if cb == nil || cb.Repointed || cb.ParentBranchRevision == tip || !isStackedOn(c, child, tip) {
 			continue
 		}
 		if rec := cb.ParentBranchRevision; rec != "" && c.Git.ObjectExists(rec) {
@@ -301,6 +306,10 @@ func NeedsRestack(c *context.Context, g *graph.Graph, branch string) bool {
 	b := g.Branches[branch]
 	if b == nil || b.IsTrunk {
 		return false
+	}
+	// Repointed and not yet replayed: ancestry says nothing about it.
+	if b.Repointed {
+		return true
 	}
 	parentRev, err := c.Git.RevParse(b.ParentBranchName)
 	if err != nil {

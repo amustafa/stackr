@@ -274,7 +274,7 @@ sr commit -a -m "add validation" --context '{"key":"step-3","text":"Implementing
 | `sr fold` | | Combine the current branch with its parent, keeping all commits (`--keep` keeps the current branch instead of the parent) |
 | `sr squash` | | Combine commits within a branch |
 | `sr move` | | Move a branch onto a new parent (prompts if `--onto` is omitted) |
-| `sr reorder` | | Reorder branches in a stack |
+| `sr reorder` | | Reorder the current branch and those below it — edit the list in your editor, or pass the new order top-first (`sr reorder c a b`) |
 | `sr pop` | | Remove current branch and move to parent |
 | `sr freeze` | | Mark a branch as frozen (skip during restack) |
 | `sr unfreeze` | | Unfreeze a branch (resume restacking) |

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/amustafa/stackr/internal/context"
+	"github.com/amustafa/stackr/internal/graph"
 	"github.com/amustafa/stackr/internal/store"
 )
 
@@ -26,14 +27,6 @@ type RestackOpts struct {
 	// restacking. This is the escape hatch for a branch whose base was lost or
 	// corrupted beyond automatic recovery — see BaseUnresolvedError.
 	Base string
-
-	// Repointed names a branch whose parent was just changed in the graph, as
-	// Move does. Such a branch must not take the "already stacked on its
-	// parent" shortcut: when it moved down onto one of its own ancestors, the
-	// new parent's tip is still in its history via the old parent, so the
-	// ancestry test passes while the intervening commits very much still need
-	// replaying. Set by Move; no other caller needs it.
-	Repointed string
 }
 
 // Restack rebases branches so they're correctly stacked on their parents.
@@ -117,6 +110,18 @@ func Restack(c *context.Context, opts RestackOpts) error {
 		return nil
 	}
 
+	// A branch below the scope that was repointed and never replayed still
+	// holds its old parents' commits. Replaying anything onto it in that
+	// state makes git drop the commits it already contains as duplicates —
+	// and they are then gone from both branches once it is finally replayed.
+	// Such ancestors are prerequisites, whatever scope was asked for.
+	if pending := pendingRepointedAncestors(g, toRestack); len(pending) > 0 {
+		if !c.Quiet {
+			fmt.Printf("Also restacking %s: repointed and not yet replayed, and everything above depends on it\n", strings.Join(pending, ", "))
+		}
+		toRestack = append(pending, toRestack...)
+	}
+
 	// Remember where we are.
 	origBranch, _ := c.Git.CurrentBranch()
 
@@ -129,12 +134,31 @@ func Restack(c *context.Context, opts RestackOpts) error {
 		exempt[branch] = true
 	}
 
-	repointed := map[string]bool{}
-	if opts.Repointed != "" {
-		repointed[opts.Repointed] = true
-	}
+	return restackBranches(c, toRestack, origBranch, opts.SkipBlocked, exempt)
+}
 
-	return restackBranches(c, toRestack, origBranch, opts.SkipBlocked, exempt, repointed)
+// pendingRepointedAncestors returns the branches below scope's first branch,
+// from the lowest one still marked Repointed upward (parents first), that are
+// not already in scope. Empty when nothing below is waiting to be replayed.
+func pendingRepointedAncestors(g *graph.Graph, scope []string) []string {
+	inScope := make(map[string]bool, len(scope))
+	for _, name := range scope {
+		inScope[name] = true
+	}
+	lineage := g.Downstack(scope[0]) // scope[0], its parent, ..., trunk
+	lowest := 0
+	for i := 1; i < len(lineage); i++ {
+		if b := g.Branches[lineage[i]]; b != nil && !b.IsTrunk && b.Repointed {
+			lowest = i
+		}
+	}
+	var out []string
+	for i := lowest; i >= 1; i-- {
+		if !inScope[lineage[i]] {
+			out = append(out, lineage[i])
+		}
+	}
+	return out
 }
 
 // skippedBranch records a branch that could not be cleanly restacked.
@@ -159,7 +183,7 @@ type skippedBranch struct {
 // meaningless. Freezing is an intention rather than a failure, so it is always
 // reported and never returns an error. Branches in exempt were named explicitly
 // by the user and are restacked even when frozen.
-func restackBranches(c *context.Context, branches []string, origBranch string, skipBlocked bool, exempt, repointed map[string]bool) error {
+func restackBranches(c *context.Context, branches []string, origBranch string, skipBlocked bool, exempt map[string]bool) error {
 	g, err := c.Store.ReadGraph()
 	if err != nil {
 		return err
@@ -216,8 +240,10 @@ func restackBranches(c *context.Context, branches []string, origBranch string, s
 		// down onto one of its own ancestors still has the new parent's tip in
 		// its history, reached through the old parent, so ancestry proves
 		// nothing about whether the intervening commits still need replaying.
-		// Move names the repointed branch here to opt out of the shortcut.
-		if !repointed[name] && isStackedOn(c, name, parentRev) {
+		// Move and Reorder mark the branches they repoint, in the graph so
+		// that the mark outlives a restack that was skipped, refused or
+		// aborted, and such a branch opts out of the shortcut until replayed.
+		if !b.Repointed && isStackedOn(c, name, parentRev) {
 			b.ParentBranchRevision = parentRev
 			if newRev, rerr := c.Git.RevParse(name); rerr == nil {
 				b.BranchRevision = newRev
@@ -391,6 +417,7 @@ func restackBranches(c *context.Context, branches []string, origBranch string, s
 		}
 		b.ParentBranchRevision = parentRev
 		b.BranchRevision = newRev
+		b.Repointed = false
 		restacked = append(restacked, name)
 	}
 
