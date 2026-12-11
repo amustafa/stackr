@@ -1,0 +1,36 @@
+internal/engine/reorder_test.go
+  s_a87ea24bf2ee9d::t_9b3fc64d1af86e 409-412
+  s_a87ea24bf2ee9d::t_795679d0d9ef1b 1-408,413-438
+internal/engine/conflict.go
+  s_a87ea24bf2ee9d::t_49f6347d7eb530 139,149-151
+internal/graph/graph.go
+  s_a87ea24bf2ee9d::t_49f6347d7eb530 13-17
+internal/engine/restack.go
+  s_a87ea24bf2ee9d::t_49f6347d7eb530 125,150,207-210,384
+cmd/reorder.go
+  s_a87ea24bf2ee9d::t_437d82833b68a6 5,10-29,34-38
+internal/engine/move.go
+  s_a87ea24bf2ee9d::t_49f6347d7eb530 80-86,107
+codev/UBIQUITOUS_LANGUAGE.md
+  s_a87ea24bf2ee9d::t_837ca7c6f11d68 77-80
+internal/engine/reorder.go
+  s_a87ea24bf2ee9d::t_77f5e0bf1c356a 5,8,11-47,56-173,175-182,184,186-198,200,202-212,214-280
+README.md
+  s_a87ea24bf2ee9d::t_56bce33992b006 277
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "9eb7ebf249c37d45a66502a39e9d7386e4e392e7",
+  "prompts": {},
+  "sessions": {
+    "s_a87ea24bf2ee9d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "70ee1867-476f-4fbb-9104-6a3f7abca91a",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Adam Mustafa <amustafa@hiddenroad.com>"
+    }
+  }
+}
