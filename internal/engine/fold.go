@@ -81,8 +81,10 @@ func Fold(c *context.Context, opts FoldOpts) error {
 	}
 	// A repointed branch is not stacked however its history looks: it still
 	// carries its old parents' commits, and folding would hand them to the
-	// survivor.
-	if b.Repointed || !isStackedOn(c, current, parentRev) {
+	// survivor. That holds for either half of the fold — the survivor takes
+	// its base from the parent and its tip from the current branch, and only
+	// one of the two marks would outlive them.
+	if b.Repointed || pb.Repointed || !isStackedOn(c, current, parentRev) {
 		if err := Restack(c, RestackOpts{Branch: current, Only: true}); err != nil {
 			// Only a paused restack has anything to continue; one that was
 			// refused outright (uncommitted changes, say) is fixed and the
@@ -99,6 +101,21 @@ func Fold(c *context.Context, opts FoldOpts) error {
 		}
 		b = g.Branches[current]
 		pb = g.Branches[parent]
+		if b == nil || pb == nil {
+			return fmt.Errorf("%s or its parent %s is no longer tracked after the restack; nothing was folded", current, parent)
+		}
+		// The restack may have replayed the parent as well. The revision the
+		// deletion below is checked against is the one the restack put the
+		// current branch on — not the parent's tip read afresh, which would
+		// wave through anything that landed on the parent in the meantime.
+		parentRev = b.ParentBranchRevision
+		// A restack that returns without error has not necessarily replayed
+		// anything: a frozen branch below is a wall it reports and stops at.
+		// Folding across that would merge two branches that are still waiting
+		// on it, and lose track of which commits are whose.
+		if b.Repointed || pb.Repointed || !isStackedOn(c, current, parentRev) {
+			return fmt.Errorf("cannot fold %s into %s yet: the restack that has to come first left them in place (see above) — nothing was folded.\nClear what stopped it, run `sr restack`, then rerun `sr fold`.", current, parent)
+		}
 	}
 
 	// The survivor's base is the parent's base: the fold's first commit is b1.

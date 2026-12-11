@@ -568,3 +568,80 @@ func TestFold_RepointedBranchIsReplayedFirst(t *testing.T) {
 
 	wantFiles(t, c, "a", trunk, "a.txt", "c.txt")
 }
+
+// The parent of the branch being folded can be the one still waiting to be
+// replayed, while the branch itself carries no mark and looks stacked. With
+// --keep the unmarked branch survives, so the mark would vanish with the
+// parent and its old parent's commits would stay in the survivor for good.
+func TestFold_Keep_ParentPendingReplay_IsReplayedFirst(t *testing.T) {
+	c, trunk := newMoveStack(t)
+	refusedReorder(t, c, "c.txt", "a", "c", "b") // trunk <- b <- c <- a; only b and a are marked
+
+	if err := Fold(c, FoldOpts{KeepName: true}); err != nil { // on c: fold b into c
+		t.Fatalf("Fold: %v", err)
+	}
+	wantFiles(t, c, "c", trunk, "b.txt", "c.txt")
+
+	if err := Restack(c, RestackOpts{Branch: "a"}); err != nil {
+		t.Fatalf("Restack: %v", err)
+	}
+	wantChain(t, c, "a", "a", "c", trunk)
+	wantFiles(t, c, "a", trunk, "a.txt", "b.txt", "c.txt")
+	wantFiles(t, c, "c", trunk, "b.txt", "c.txt")
+	wantNoRepointed(t, c)
+}
+
+// The restack a fold runs first can replay the parent too. The fold must then
+// delete the parent where it now is, not where it was before.
+func TestFold_RestackMovedTheParent_StillFolds(t *testing.T) {
+	c, trunk := newMoveStack(t)
+	refusedReorder(t, c, "c.txt", "a", "b", "c") // trunk <- c <- b <- a, nothing replayed
+	if err := c.Git.CheckoutQuiet("a"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := Fold(c, FoldOpts{}); err != nil { // fold a into b
+		t.Fatalf("Fold: %v", err)
+	}
+	wantChain(t, c, "b", "b", "c", trunk)
+	wantFiles(t, c, "b", trunk, "a.txt", "b.txt", "c.txt")
+	wantFiles(t, c, "c", trunk, "c.txt")
+	wantNoRepointed(t, c)
+}
+
+// A frozen branch below stops the restack without an error. The fold must not
+// read that as "replayed" and go on to merge two branches still waiting on it.
+func TestFold_FrozenBranchBlocksTheReplay_NothingFolded(t *testing.T) {
+	c, trunk := newMoveStack(t)
+	refusedReorder(t, c, "c.txt", "a", "c", "b") // trunk <- b <- c <- a
+	freeze(t, c, "b")
+	if err := c.Git.CheckoutQuiet("a"); err != nil {
+		t.Fatal(err)
+	}
+	before := map[string]string{}
+	for _, name := range []string{"a", "b", "c"} {
+		rev, err := c.Git.RevParse(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before[name] = rev
+	}
+
+	err := Fold(c, FoldOpts{}) // fold a into c
+	if err == nil {
+		t.Fatal("Fold succeeded although a frozen branch kept a from being replayed")
+	}
+	if !strings.Contains(err.Error(), "nothing was folded") {
+		t.Errorf("error = %q, want it to say nothing was folded", err)
+	}
+	for name, rev := range before {
+		if now, rerr := c.Git.RevParse(name); rerr != nil || now != rev {
+			t.Errorf("%s moved or disappeared: was %.7s, now %.7s (%v)", name, rev, now, rerr)
+		}
+	}
+	wantChain(t, c, "a", "a", "c", "b", trunk)
+	g, _ := c.Store.ReadGraph()
+	if !g.Branches["a"].Repointed || !g.Branches["b"].Repointed {
+		t.Error("the pending replay marks on a and b were lost")
+	}
+}

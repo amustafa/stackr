@@ -27,7 +27,6 @@ type RestackOpts struct {
 	// restacking. This is the escape hatch for a branch whose base was lost or
 	// corrupted beyond automatic recovery — see BaseUnresolvedError.
 	Base string
-
 }
 
 // Restack rebases branches so they're correctly stacked on their parents.
