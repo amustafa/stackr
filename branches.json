@@ -1,9 +1,17 @@
 {
   "version": 1,
   "branches": {
+    "fix-split-help-flag": {
+      "parentBranchName": "main",
+      "parentBranchRevision": "7fe7fe38cd6ba6f0f87886e2738d7e0fd1e48ec3",
+      "branchRevision": "7fe7fe38cd6ba6f0f87886e2738d7e0fd1e48ec3",
+      "children": []
+    },
     "main": {
       "branchRevision": "7fe7fe38cd6ba6f0f87886e2738d7e0fd1e48ec3",
-      "children": [],
+      "children": [
+        "fix-split-help-flag"
+      ],
       "isTrunk": true
     }
   }
