@@ -201,6 +201,13 @@
       "url": "https://github.com/amustafa/stackr/pull/63",
       "baseBranch": "main"
     },
+    "fix-split-help-flag": {
+      "number": 66,
+      "title": "fix(split): stop --by-hunk claiming -h, which made every sr split panic",
+      "state": "OPEN",
+      "url": "https://github.com/amustafa/stackr/pull/66",
+      "baseBranch": "main"
+    },
     "fix-stale-child-base": {
       "number": 64,
       "title": "fix(base): re-record a child's base before its parent's history is rewritten",
