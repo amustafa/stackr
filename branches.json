@@ -1,17 +1,9 @@
 {
   "version": 1,
   "branches": {
-    "fix-split-help-flag": {
-      "parentBranchName": "main",
-      "parentBranchRevision": "7fe7fe38cd6ba6f0f87886e2738d7e0fd1e48ec3",
-      "branchRevision": "bf8090bf6d9919f87af9cb027c69bf386ee9d104",
-      "children": []
-    },
     "main": {
-      "branchRevision": "7fe7fe38cd6ba6f0f87886e2738d7e0fd1e48ec3",
-      "children": [
-        "fix-split-help-flag"
-      ],
+      "branchRevision": "d1a667b6283e6a288f6b9663e8e0d9bcbbcfbd82",
+      "children": [],
       "isTrunk": true
     }
   }
