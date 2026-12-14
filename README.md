@@ -196,7 +196,7 @@ sr context set approach "Using JWT for stateless auth" \
 | `sr down [N]` | `d` | Move N branches downstack (toward trunk) |
 | `sr top` | `t` | Jump to the top of the current stack |
 | `sr bottom` | `b` | Jump to the bottom of the current stack (first branch above trunk) |
-| `sr checkout [branch]` | | Switch to a tracked branch |
+| `sr checkout [branch \| filter]` | `co` | Switch to a branch. With no argument, pick from a list you can type to filter; an argument that is not a branch name opens that list already filtered by it |
 | `sr trunk` | | Show or switch to trunk |
 
 ### Visualization & Information

@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/amustafa/stackr/internal/engine"
 	"github.com/amustafa/stackr/internal/ui"
@@ -10,10 +11,18 @@ import (
 )
 
 var checkoutCmd = &cobra.Command{
-	Use:     "checkout [branch]",
+	Use:     "checkout [branch | filter]",
 	Aliases: []string{"co"},
 	Short:   "Switch to a branch",
-	Args:    cobra.MaximumNArgs(1),
+	Long: `Switch to a branch.
+
+With no argument, pick from the tracked branches: type to filter the list by
+name or description (space-separated terms must all match, in any order).
+
+With an argument that is not a branch name, the picker opens already filtered
+by it — "sr co sync" lists every tracked branch matching "sync". An exact
+branch name is always switched to directly.`,
+	Args: cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := ctx.RequireInit(); err != nil {
 			return err
@@ -31,21 +40,26 @@ var checkoutCmd = &cobra.Command{
 			if !ctx.Interactive {
 				return fmt.Errorf("branch name required")
 			}
-			branches, err := engine.TrackedBranches(ctx)
-			if err != nil {
-				return err
-			}
-			if len(branches) == 0 {
-				return fmt.Errorf("no tracked branches")
-			}
-			sort.Strings(branches)
-			selected, err := ui.Select("Switch to branch:", branches)
+			selected, err := pickBranch("")
 			if err != nil {
 				return err
 			}
 			target = selected
 		} else {
 			target = args[0]
+			// An argument that names no branch is a filter: open the picker
+			// on the tracked branches it matches. It never switches on a
+			// partial match by itself, and with nothing to offer the checkout
+			// below fails as it would for any unknown name.
+			if exists, _ := ctx.Git.BranchExists(target); !exists && ctx.Interactive {
+				if items, err := checkoutItems(); err == nil && anyMatch(items, target) {
+					selected, err := ui.FilterSelectFrom("Switch to branch:", items, target)
+					if err != nil {
+						return err
+					}
+					target = selected
+				}
+			}
 		}
 
 		result, err := engine.NavigateToBranch(ctx, target)
@@ -58,6 +72,51 @@ var checkoutCmd = &cobra.Command{
 }
 
 var checkoutFlagTrunk bool
+
+// pickBranch asks which tracked branch to switch to, with the picker's filter
+// starting at query.
+func pickBranch(query string) (string, error) {
+	items, err := checkoutItems()
+	if err != nil {
+		return "", err
+	}
+	if len(items) == 0 {
+		return "", fmt.Errorf("no tracked branches")
+	}
+	return ui.FilterSelectFrom("Switch to branch:", items, query)
+}
+
+// checkoutItems lists the tracked non-trunk branches by name, each with its
+// description — which the filter searches too — and a mark on the current one.
+func checkoutItems() ([]ui.FilterItem, error) {
+	g, err := ctx.Store.ReadGraph()
+	if err != nil {
+		return nil, err
+	}
+	current, _ := ctx.Git.CurrentBranch()
+	var items []ui.FilterItem
+	for name, b := range g.Branches {
+		if b.IsTrunk {
+			continue
+		}
+		detail := b.Description
+		if name == current {
+			detail = strings.TrimSpace("(current) " + detail)
+		}
+		items = append(items, ui.FilterItem{Value: name, Label: name, Detail: detail})
+	}
+	sort.Slice(items, func(i, j int) bool { return items[i].Label < items[j].Label })
+	return items, nil
+}
+
+func anyMatch(items []ui.FilterItem, query string) bool {
+	for _, it := range items {
+		if it.Matches(query) {
+			return true
+		}
+	}
+	return false
+}
 
 func init() {
 	checkoutCmd.Flags().BoolVarP(&checkoutFlagTrunk, "trunk", "t", false, "checkout trunk branch")
