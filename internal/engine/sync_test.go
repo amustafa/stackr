@@ -73,7 +73,7 @@ func TestCleanMergedBranches_RemovesWorktreeOfMergedBranch(t *testing.T) {
 	// same content, a brand-new commit with a different SHA.
 	commitFile(t, c, "feature.txt", "the feature", "feat: add feature (#7)")
 
-	cleaned := cleanMergedBranches(c, g, trunk, false)
+	cleaned, _ := cleanMergedBranches(c, g, trunk, false)
 
 	if len(cleaned) != 1 || cleaned[0].Name != "feature" {
 		t.Fatalf("expected [feature] cleaned, got %v", cleaned)
@@ -432,7 +432,7 @@ func TestCleanMergedBranches_MergedPR_Deletes(t *testing.T) {
 	stubForge(t, map[string]int{"feature": 7}, nil)
 
 	g, _ := c.Store.ReadGraph()
-	cleaned := cleanMergedBranches(c, g, trunk, false)
+	cleaned, _ := cleanMergedBranches(c, g, trunk, false)
 
 	if len(cleaned) != 1 || cleaned[0].Name != "feature" {
 		t.Fatalf("expected [feature] cleaned, got %v", cleaned)
@@ -451,7 +451,7 @@ func TestCleanMergedBranches_MergedPRSupersededByOpenPR_KeepsBranch(t *testing.T
 
 	g, _ := c.Store.ReadGraph()
 	var cleaned []cleanedBranch
-	out := captureStdout(t, func() { cleaned = cleanMergedBranches(c, g, trunk, false) })
+	out := captureStdout(t, func() { cleaned, _ = cleanMergedBranches(c, g, trunk, false) })
 
 	if len(cleaned) != 0 {
 		t.Fatalf("branch with an open PR reported cleaned: %v", cleaned)
@@ -474,7 +474,7 @@ func TestCleanMergedBranches_OpenPRLookupFails_KeepsBranch(t *testing.T) {
 	openPRForHead = func(string, string) (int, bool) { return 0, false }
 
 	g, _ := c.Store.ReadGraph()
-	if cleaned := cleanMergedBranches(c, g, trunk, false); len(cleaned) != 0 {
+	if cleaned, _ := cleanMergedBranches(c, g, trunk, false); len(cleaned) != 0 {
 		t.Fatalf("branch deleted without knowing whether it has an open PR: %v", cleaned)
 	}
 	if exists, _ := c.Git.BranchExists("feature"); !exists {
@@ -490,7 +490,7 @@ func TestCleanMergedBranches_ClosedPRSupersededByOpenPR_NotOffered(t *testing.T)
 	prompts := stubConfirm(t, true)
 
 	g, _ := c.Store.ReadGraph()
-	if cleaned := cleanMergedBranches(c, g, trunk, true); len(cleaned) != 0 {
+	if cleaned, _ := cleanMergedBranches(c, g, trunk, true); len(cleaned) != 0 {
 		t.Fatalf("branch with an open PR reported cleaned: %v", cleaned)
 	}
 	if len(*prompts) != 0 {
@@ -525,7 +525,7 @@ func TestCleanMergedBranches_ChildAlreadyOnTrunk_KeepsBaseValid(t *testing.T) {
 	c.Quiet = false
 	var cleaned []cleanedBranch
 	out := captureStdout(t, func() {
-		cleaned = cleanMergedBranches(c, g, s.trunk, false)
+		cleaned, _ = cleanMergedBranches(c, g, s.trunk, false)
 	})
 	c.Quiet = true
 
@@ -619,7 +619,7 @@ func TestCleanMergedBranches_DeclinedPrompt_KeepsBranch(t *testing.T) {
 	prompts := stubConfirm(t, false)
 
 	g, _ := c.Store.ReadGraph()
-	cleaned := cleanMergedBranches(c, g, trunk, true)
+	cleaned, _ := cleanMergedBranches(c, g, trunk, true)
 
 	if len(cleaned) != 0 {
 		t.Fatalf("declined deletion still reported cleaned: %v", cleaned)
@@ -641,7 +641,7 @@ func TestCleanMergedBranches_AcceptedPrompt_Deletes(t *testing.T) {
 	prompts := stubConfirm(t, true)
 
 	g, _ := c.Store.ReadGraph()
-	cleaned := cleanMergedBranches(c, g, trunk, true)
+	cleaned, _ := cleanMergedBranches(c, g, trunk, true)
 
 	if len(cleaned) != 1 || cleaned[0].Name != "feature" {
 		t.Fatalf("expected [feature] cleaned, got %v", cleaned)
@@ -675,7 +675,7 @@ func TestCleanMergedBranches_ClosedPR_NeedsExplicitConsent(t *testing.T) {
 
 	// Unprompted path: the closed PR must not be acted on at all.
 	g, _ := c.Store.ReadGraph()
-	if cleaned := cleanMergedBranches(c, g, trunk, false); len(cleaned) != 0 {
+	if cleaned, _ := cleanMergedBranches(c, g, trunk, false); len(cleaned) != 0 {
 		t.Fatalf("closed-PR branch deleted without consent: %v", cleaned)
 	}
 	if exists, _ := c.Git.BranchExists("feature"); !exists {
@@ -685,7 +685,7 @@ func TestCleanMergedBranches_ClosedPR_NeedsExplicitConsent(t *testing.T) {
 	// Prompted and accepted: the branch goes, and the prompt said what the
 	// operator was agreeing to lose.
 	prompts := stubConfirm(t, true)
-	if cleaned := cleanMergedBranches(c, g, trunk, true); len(cleaned) != 1 || cleaned[0].Name != "feature" {
+	if cleaned, _ := cleanMergedBranches(c, g, trunk, true); len(cleaned) != 1 || cleaned[0].Name != "feature" {
 		t.Fatalf("expected [feature] cleaned after consent, got %v", cleaned)
 	}
 	if len(*prompts) != 1 || !strings.Contains((*prompts)[0], "closed without merging") {
@@ -802,7 +802,7 @@ func TestCleanMergedBranches_MovesMainCheckoutOffMergedBranch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read graph: %v", err)
 	}
-	cleaned := cleanMergedBranches(cOther, g, trunk, false)
+	cleaned, _ := cleanMergedBranches(cOther, g, trunk, false)
 
 	if len(cleaned) != 1 || cleaned[0].Name != "feature" {
 		t.Fatalf("expected [feature] cleaned, got %v", cleaned)
@@ -849,7 +849,7 @@ func TestCleanMergedBranches_KeepsBranchWhenMainCheckoutMoveIsBlocked(t *testing
 	cOther.Quiet = false
 	var cleaned []cleanedBranch
 	out := captureStdout(t, func() {
-		cleaned = cleanMergedBranches(cOther, g, trunk, false)
+		cleaned, _ = cleanMergedBranches(cOther, g, trunk, false)
 	})
 
 	if len(cleaned) != 0 {
@@ -884,7 +884,7 @@ func TestCleanMergedBranches_OpenPRKeepsBranchAlreadyContainedInTrunk(t *testing
 	stubForge(t, map[string]int{"feature": 7}, map[string]int{"feature": 9})
 
 	g, _ := c.Store.ReadGraph()
-	if cleaned := cleanMergedBranches(c, g, trunk, false); len(cleaned) != 0 {
+	if cleaned, _ := cleanMergedBranches(c, g, trunk, false); len(cleaned) != 0 {
 		t.Fatalf("branch with an open PR reported cleaned: %v", cleaned)
 	}
 	if exists, _ := c.Git.BranchExists("feature"); !exists {

@@ -538,7 +538,7 @@ func TestRestack_ParentSquashMergedAndChildRebuilt_RestacksWithoutBase(t *testin
 	c := s.c
 
 	g, _ := c.Store.ReadGraph()
-	cleaned := cleanMergedBranches(c, g, s.trunk, false)
+	cleaned, _ := cleanMergedBranches(c, g, s.trunk, false)
 	if len(cleaned) != 1 || cleaned[0].Name != "parent" {
 		t.Fatalf("expected cleanup to delete [parent], got %v", cleaned)
 	}

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 
@@ -65,7 +66,10 @@ func Sync(c *context.Context, opts SyncOpts) error {
 	// to ask; --clean deletes without prompting. Each deletion is reported
 	// with the evidence that justified it, so a branch that disappears on the
 	// unprompted path never does so unexplained.
-	cleaned := cleanMergedBranches(c, g, trunk, c.Interactive && !opts.Clean)
+	cleaned, err := cleanMergedBranches(c, g, trunk, c.Interactive && !opts.Clean)
+	if err != nil {
+		return err
+	}
 	for _, cb := range cleaned {
 		if !c.Quiet {
 			fmt.Printf("Deleted %s (%s)\n", cb.Name, cb.Reason)
@@ -189,7 +193,12 @@ func fastForwardTrunk(c *context.Context, remote, trunk string) error {
 // unlocks a second candidate class: branches whose PR was closed WITHOUT
 // merging. Those hold commits that exist on no other ref, so they are only
 // ever deleted with explicit consent — never on the unprompted path.
-func cleanMergedBranches(c *context.Context, g *graph.Graph, trunk string, confirm bool) []cleanedBranch {
+//
+// Every question is asked before anything is deleted. Ctrl-C at any prompt
+// therefore cancels the whole cleanup with nothing changed, including the
+// branches already answered "yes" to; it returns ErrSyncCancelled. Answering
+// "no" declines that one branch and moves on.
+func cleanMergedBranches(c *context.Context, g *graph.Graph, trunk string, confirm bool) ([]cleanedBranch, error) {
 	// One batched lookup of exactly the tracked branches, instead of one
 	// `gh pr view` per branch. Best-effort: offline, or without gh, the view
 	// is empty and everything falls through to the local tests.
@@ -259,12 +268,15 @@ func cleanMergedBranches(c *context.Context, g *graph.Graph, trunk string, confi
 	}
 	sort.Strings(names)
 
-	var cleaned []cleanedBranch
+	// First decide, and ask: nothing is touched until every answer is in.
+	type approval struct {
+		name, reason, judgedTip string
+		// parent is what the branch was stacked on when it was judged.
+		parent string
+	}
+	var approved []approval
 	for _, name := range names {
 		b := g.Branches[name]
-		if b == nil {
-			continue // already removed as part of an earlier reparent
-		}
 		if keep[name] {
 			continue
 		}
@@ -335,8 +347,38 @@ func cleanMergedBranches(c *context.Context, g *graph.Graph, trunk string, confi
 
 		if confirm {
 			ok, err := confirmDelete(fmt.Sprintf("Delete %s? — %s", name, reason))
+			if errors.Is(err, ui.ErrInterrupted) {
+				return nil, ErrSyncCancelled
+			}
 			if err != nil || !ok {
 				continue
+			}
+		}
+		approved = append(approved, approval{name, reason, judgedTip, b.ParentBranchName})
+	}
+
+	// Then delete.
+	var cleaned []cleanedBranch
+	for _, pick := range approved {
+		name, reason, judgedTip := pick.name, pick.reason, pick.judgedTip
+		b := g.Branches[name]
+		if b == nil {
+			continue
+		}
+
+		// The verdict was reached with the branch's parent still in place.
+		// If a deletion above has since moved it onto another base, it may
+		// now hold no commits of its own — and an empty branch has not
+		// landed, it is merely empty (see branchHasLanded). Ask that again
+		// against the base it has now.
+		if b.ParentBranchName != pick.parent {
+			if base, err := resolveBase(c, name, b, b.ParentBranchName == trunk); err == nil {
+				if has, err := c.Git.HasCommitsSince(base.SHA, name); err == nil && !has {
+					if !c.Quiet {
+						fmt.Printf("Keeping %s: with %s deleted it has no commits of its own\n", name, pick.parent)
+					}
+					continue
+				}
 			}
 		}
 
@@ -456,8 +498,12 @@ func cleanMergedBranches(c *context.Context, g *graph.Graph, trunk string, confi
 			return dropPRRecords(latest, cleaned)
 		})
 	}
-	return cleaned
+	return cleaned, nil
 }
+
+// ErrSyncCancelled is returned when the operator interrupts sync's deletion
+// prompts.
+var ErrSyncCancelled = errors.New("sync cancelled — no branches were deleted and nothing was restacked")
 
 // cleanedBranch is a branch sync deleted, with the evidence that justified it.
 type cleanedBranch struct {
