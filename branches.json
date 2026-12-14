@@ -1,10 +1,17 @@
 {
   "version": 1,
   "branches": {
+    "co-filter": {
+      "parentBranchName": "main",
+      "parentBranchRevision": "d1a667b6283e6a288f6b9663e8e0d9bcbbcfbd82",
+      "branchRevision": "d1a667b6283e6a288f6b9663e8e0d9bcbbcfbd82",
+      "children": []
+    },
     "main": {
       "branchRevision": "d1a667b6283e6a288f6b9663e8e0d9bcbbcfbd82",
       "children": [
-        "sync-explicit-pr-lookup"
+        "sync-explicit-pr-lookup",
+        "co-filter"
       ],
       "isTrunk": true
     },
