@@ -10,8 +10,8 @@
     },
     "sync-ctrl-c-cancels": {
       "parentBranchName": "sync-explicit-pr-lookup",
-      "parentBranchRevision": "8a4cc84fb2c7a8323752a4d64058b6b653fbf902",
-      "branchRevision": "5894d633f50ec348e2320bb019e97282c75f615d",
+      "parentBranchRevision": "55cc5a08b8b8901958132a64bad64d010a40f261",
+      "branchRevision": "bd32685073b7c4ac5ee011303bf2db7199819306",
       "children": []
     },
     "sync-explicit-pr-lookup": {
