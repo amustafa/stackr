@@ -1,0 +1,22 @@
+internal/engine/forge_test.go
+  s_a87ea24bf2ee9d::t_b60ee87e537ab3 791-831
+internal/engine/sync.go
+  s_a87ea24bf2ee9d::t_90fad40fd8f7df 274-275,357,369-382
+  s_a87ea24bf2ee9d::t_846afa19ba003d 383-384
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "58594504306ded0b56a6b2620764de3645477fb4",
+  "prompts": {},
+  "sessions": {
+    "s_a87ea24bf2ee9d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "70ee1867-476f-4fbb-9104-6a3f7abca91a",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Adam Mustafa <amustafa@hiddenroad.com>"
+    }
+  }
+}
