@@ -3,11 +3,13 @@ internal/engine/restack_test.go
 internal/engine/sync.go
   s_a87ea24bf2ee9d::t_707323626f01f8 4,69-72,196-201,271,348-350,356-360,362-365,484,487-489
   s_a87ea24bf2ee9d::t_77d8f3aa49eecb 490
+  s_a87ea24bf2ee9d::t_38498a1691c7db 272-275,355,361
 internal/ui/confirm.go
   s_a87ea24bf2ee9d::t_707323626f01f8 4,11-15,17-20,35-39,52,60-64
 internal/engine/forge_test.go
   s_a87ea24bf2ee9d::t_8366f01038fca5 13,550,671-757
   s_a87ea24bf2ee9d::t_707323626f01f8 42
+  s_a87ea24bf2ee9d::t_38498a1691c7db 670
 internal/engine/sync_test.go
   s_a87ea24bf2ee9d::t_707323626f01f8 76,435,454,477,493,528,622,644,678,688,805,852,887
 internal/ui/confirm_test.go
