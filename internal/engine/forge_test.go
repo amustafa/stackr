@@ -788,3 +788,44 @@ func TestCleanMergedBranches_NoAtPrompt_DeclinesThatBranchOnly(t *testing.T) {
 		t.Error("alpha was deleted although it was declined")
 	}
 }
+
+// Every branch is judged before any is deleted, so a child is judged while
+// its merged parent is still there. Once the parent goes, the child stands on
+// trunk and may turn out to hold nothing of its own — a branch sync never
+// deletes. That has to be asked again at the moment of deletion.
+func TestCleanMergedBranches_ChildLeftEmptyByItsParentsDeletion_IsKept(t *testing.T) {
+	c, trunk := newBaseRepo(t)
+	if err := Create(c, CreateOpts{Name: "alpha"}); err != nil {
+		t.Fatalf("create alpha: %v", err)
+	}
+	commitFile(t, c, "alpha.txt", "alpha", "feat: alpha")
+	syncTip(t, c, "alpha")
+	if err := Create(c, CreateOpts{Name: "beta"}); err != nil {
+		t.Fatalf("create beta: %v", err)
+	}
+	// alpha lands on trunk as a squash, and beta is brought up to it.
+	if err := c.Git.Checkout(trunk); err != nil {
+		t.Fatalf("checkout trunk: %v", err)
+	}
+	commitFile(t, c, "alpha.txt", "alpha", "feat: alpha (#7)")
+	if _, err := c.Git.RunGitCapture("branch", "-f", "beta", trunk); err != nil {
+		t.Fatalf("move beta: %v", err)
+	}
+	syncTip(t, c, "beta")
+	stubLookup(t, map[string]prAnswer{
+		"alpha": {ByName: []forgePR{{Number: 7, State: "MERGED", HeadRefName: "alpha", HeadOID: tipOf(t, c, "alpha")}}},
+		"beta":  {},
+	})
+
+	cleaned, out := clean(t, c, trunk, false)
+
+	if len(cleaned) != 1 || cleaned[0].Name != "alpha" {
+		t.Fatalf("cleaned = %v, want only alpha\n%s", cleaned, out)
+	}
+	if exists, _ := c.Git.BranchExists("beta"); !exists {
+		t.Error("beta was deleted although it holds no commits of its own")
+	}
+	if !lastCleanGraph.Has("beta") {
+		t.Error("beta was dropped from the graph")
+	}
+}

@@ -271,6 +271,8 @@ func cleanMergedBranches(c *context.Context, g *graph.Graph, trunk string, confi
 	// First decide, and ask: nothing is touched until every answer is in.
 	type approval struct {
 		name, reason, judgedTip string
+		// parent is what the branch was stacked on when it was judged.
+		parent string
 	}
 	var approved []approval
 	for _, name := range names {
@@ -352,7 +354,7 @@ func cleanMergedBranches(c *context.Context, g *graph.Graph, trunk string, confi
 				continue
 			}
 		}
-		approved = append(approved, approval{name, reason, judgedTip})
+		approved = append(approved, approval{name, reason, judgedTip, b.ParentBranchName})
 	}
 
 	// Then delete.
@@ -362,6 +364,22 @@ func cleanMergedBranches(c *context.Context, g *graph.Graph, trunk string, confi
 		b := g.Branches[name]
 		if b == nil {
 			continue
+		}
+
+		// The verdict was reached with the branch's parent still in place.
+		// If a deletion above has since moved it onto another base, it may
+		// now hold no commits of its own — and an empty branch has not
+		// landed, it is merely empty (see branchHasLanded). Ask that again
+		// against the base it has now.
+		if b.ParentBranchName != pick.parent {
+			if base, err := resolveBase(c, name, b, b.ParentBranchName == trunk); err == nil {
+				if has, err := c.Git.HasCommitsSince(base.SHA, name); err == nil && !has {
+					if !c.Quiet {
+						fmt.Printf("Keeping %s: with %s deleted it has no commits of its own\n", name, pick.parent)
+					}
+					continue
+				}
+			}
 		}
 
 		// Children are about to be reparented onto this branch's tip, which
