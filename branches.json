@@ -17,7 +17,7 @@
     "sync-explicit-pr-lookup": {
       "parentBranchName": "main",
       "parentBranchRevision": "d1a667b6283e6a288f6b9663e8e0d9bcbbcfbd82",
-      "branchRevision": "8a4cc84fb2c7a8323752a4d64058b6b653fbf902",
+      "branchRevision": "55cc5a08b8b8901958132a64bad64d010a40f261",
       "children": [
         "sync-ctrl-c-cancels"
       ]
