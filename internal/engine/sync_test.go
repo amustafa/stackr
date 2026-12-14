@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -329,19 +330,85 @@ func squashMergeFeatureLocally(t *testing.T, c *context.Context, trunk string) {
 }
 
 // stubForge answers sync's GitHub questions for one test: which head names
-// have a merged PR, and which have an open one.
+// have a merged PR, and which have an open one. Each merged PR ends on the
+// branch's tip as it is when sync asks.
+//
+// The batched lookup is made to fail, so these answers arrive the way they do
+// when sync falls back to the capped recent list; stubLookup answers the
+// batched lookup itself.
 func stubForge(t *testing.T, merged, open map[string]int) {
 	t.Helper()
-	origMerged, origOpen := mergedHeads, openPRForHead
-	mergedHeads = func(string) (map[string]int, bool) {
-		out := make(map[string]int, len(merged))
-		for name, n := range merged {
-			out[name] = n
+	origLookup, origRecent, origOpen := lookupPRs, recentPRs, openPRForHead
+	lookupPRs = func(string, []prAsk) (map[string]prAnswer, error) {
+		return nil, errors.New("batched lookup unavailable in this test")
+	}
+	recentPRs = func(dir, state string) ([]forgePR, bool) {
+		if state != "merged" {
+			return nil, true
 		}
-		return out, true
+		var rows []forgePR
+		for name, n := range merged {
+			tip, _ := (&git.Runner{Dir: dir}).RevParse(name)
+			rows = append(rows, forgePR{Number: n, State: "MERGED", HeadRefName: name, HeadOID: tip})
+		}
+		return rows, true
 	}
 	openPRForHead = func(_, head string) (int, bool) { return open[head], true }
-	t.Cleanup(func() { mergedHeads, openPRForHead = origMerged, origOpen })
+	t.Cleanup(func() { lookupPRs, recentPRs, openPRForHead = origLookup, origRecent, origOpen })
+}
+
+// stubClosedPRs adds closed-without-merging PRs to the recent list a test
+// has stubbed with stubForge.
+func stubClosedPRs(t *testing.T, closed map[string]int) {
+	t.Helper()
+	inner := recentPRs
+	recentPRs = func(dir, state string) ([]forgePR, bool) {
+		if state != "closed" {
+			return inner(dir, state)
+		}
+		var rows []forgePR
+		for name, n := range closed {
+			rows = append(rows, forgePR{Number: n, State: "CLOSED", HeadRefName: name})
+		}
+		return rows, true
+	}
+	t.Cleanup(func() { recentPRs = inner })
+}
+
+// stubLookup answers sync's batched PR lookup for one test, recording what
+// was asked. The fallback sources fail the test if they are consulted.
+func stubLookup(t *testing.T, answers map[string]prAnswer) *[]prAsk {
+	t.Helper()
+	var asked []prAsk
+	origLookup, origRecent, origOpen := lookupPRs, recentPRs, openPRForHead
+	lookupPRs = func(_ string, asks []prAsk) (map[string]prAnswer, error) {
+		asked = append(asked, asks...)
+		out := map[string]prAnswer{}
+		for _, ask := range asks {
+			out[ask.Branch] = answers[ask.Branch]
+		}
+		return out, nil
+	}
+	recentPRs = func(string, string) ([]forgePR, bool) {
+		t.Error("the capped recent list was consulted although the batched lookup answered")
+		return nil, false
+	}
+	openPRForHead = func(string, string) (int, bool) {
+		t.Error("a per-branch open-PR query ran although the batched lookup answered")
+		return 0, false
+	}
+	t.Cleanup(func() { lookupPRs, recentPRs, openPRForHead = origLookup, origRecent, origOpen })
+	return &asked
+}
+
+// tipOf returns a branch's current tip.
+func tipOf(t *testing.T, c *context.Context, name string) string {
+	t.Helper()
+	rev, err := c.Git.RevParse(name)
+	if err != nil {
+		t.Fatalf("rev-parse %s: %v", name, err)
+	}
+	return rev
 }
 
 // unlandedFeature builds a tracked "feature" branch holding one commit that
@@ -418,9 +485,7 @@ func TestCleanMergedBranches_ClosedPRSupersededByOpenPR_NotOffered(t *testing.T)
 	c, trunk := newBaseRepo(t)
 	unlandedFeature(t, c, trunk)
 	stubForge(t, nil, map[string]int{"feature": 9})
-	origClosed := closedUnmergedHeads
-	closedUnmergedHeads = func(string) map[string]int { return map[string]int{"feature": 7} }
-	t.Cleanup(func() { closedUnmergedHeads = origClosed })
+	stubClosedPRs(t, map[string]int{"feature": 7})
 	prompts := stubConfirm(t, true)
 
 	g, _ := c.Store.ReadGraph()
@@ -604,10 +669,8 @@ func TestCleanMergedBranches_ClosedPR_NeedsExplicitConsent(t *testing.T) {
 		t.Fatalf("checkout trunk: %v", err)
 	}
 
-	origClosed := closedUnmergedHeads
-	closedUnmergedHeads = func(string) map[string]int { return map[string]int{"feature": 12} }
-	t.Cleanup(func() { closedUnmergedHeads = origClosed })
 	stubForge(t, nil, nil)
+	stubClosedPRs(t, map[string]int{"feature": 12})
 
 	// Unprompted path: the closed PR must not be acted on at all.
 	g, _ := c.Store.ReadGraph()

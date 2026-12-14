@@ -189,13 +189,25 @@ func fastForwardTrunk(c *context.Context, remote, trunk string) error {
 // merging. Those hold commits that exist on no other ref, so they are only
 // ever deleted with explicit consent — never on the unprompted path.
 func cleanMergedBranches(c *context.Context, g *graph.Graph, trunk string, confirm bool) []cleanedBranch {
-	// One batched query instead of one `gh pr view` per branch. Best-effort:
-	// offline, or without gh, we fall through to the local patch-id test.
-	mergedPRs, forgeAnswered := mergedHeads(c.Git.Dir)
+	// One batched lookup of exactly the tracked branches, instead of one
+	// `gh pr view` per branch. Best-effort: offline, or without gh, the view
+	// is empty and everything falls through to the local tests.
+	prInfo, _ := c.Store.ReadPRInfo()
+	forge := surveyForge(c, g, prInfo, confirm)
 
-	closedPRs := map[string]int{}
-	if confirm {
-		closedPRs = closedUnmergedHeads(c.Git.Dir)
+	// The same answer keeps the cached PR state honest, so `sr log` stops
+	// showing a PR as open long after it merged.
+	if refreshPRStates(prInfo, forge) {
+		_ = c.Store.WritePRInfo(prInfo)
+	}
+
+	// Closed-without-merging PRs are acted on only with the operator there
+	// to consent, whichever source reported them.
+	closedPR := func(name string) *forgePR {
+		if !confirm {
+			return nil
+		}
+		return forge.closed[name]
 	}
 
 	// A merged or closed PR is a claim about a head NAME, and a name outlives
@@ -205,29 +217,33 @@ func cleanMergedBranches(c *context.Context, g *graph.Graph, trunk string, confi
 	// refusing to delete is the safe direction to be wrong in.
 	//
 	// Such a branch is withdrawn from cleanup altogether, not merely struck
-	// from the forge's maps: the local tests below (ancestry, patch
+	// from the forge's verdicts: the local tests below (ancestry, patch
 	// equivalence) know nothing of PRs and would still nominate it.
 	keep := map[string]bool{}
-	for name := range g.Branches {
-		old := mergedPRs[name]
-		if old == 0 {
-			old = closedPRs[name]
-		}
-		if old == 0 {
+	for name, b := range g.Branches {
+		if b.IsTrunk {
 			continue
 		}
-		open, answered := openPRForHead(c.Git.Dir, name)
-		if answered && open == 0 {
+		open, unknown := forge.open[name], forge.openUnknown[name]
+		if open == nil && !unknown {
 			continue
 		}
 		keep[name] = true
-		if c.Quiet {
+
+		// Worth a line only when a finished PR would otherwise have put the
+		// branch up for deletion; a branch that is simply under review is not
+		// news.
+		finished := forge.merged[name]
+		if finished == nil {
+			finished = closedPR(name)
+		}
+		if finished == nil || c.Quiet {
 			continue
 		}
-		if answered {
-			fmt.Printf("Keeping %s: PR #%d is finished, but PR #%d for the same branch is still open\n", name, old, open)
+		if open != nil {
+			fmt.Printf("Keeping %s: PR #%d is finished, but PR #%d for the same branch is still open\n", name, finished.Number, open.Number)
 		} else {
-			fmt.Printf("Keeping %s: PR #%d is finished, but GitHub did not say whether the branch has another open PR\n", name, old)
+			fmt.Printf("Keeping %s: PR #%d is finished, but GitHub did not say whether the branch has another open PR\n", name, finished.Number)
 		}
 	}
 
@@ -250,16 +266,38 @@ func cleanMergedBranches(c *context.Context, g *graph.Graph, trunk string, confi
 			continue
 		}
 
-		reason, landed := branchHasLanded(c, name, b, trunk, mergedPRs, forgeAnswered)
+		// A merged PR proves its own commits landed, not the branch's: the
+		// claim only stands if the PR accounts for everything on the local
+		// branch. When it does not, the PR's word is set aside — for the
+		// merge and for "not merged" alike — and the local tests decide.
+		mergedPRs := map[string]int{}
+		forgeKnows := forge.knowsNotMerged(name)
+		beyond := ""
+		if pr := forge.merged[name]; pr != nil {
+			if beyond = workBeyondMergedPR(c, name, b, trunk, pr); beyond == "" {
+				mergedPRs[name] = pr.Number
+			} else {
+				forgeKnows = false
+			}
+		}
+
+		reason, landed := branchHasLanded(c, name, b, trunk, mergedPRs, forgeKnows)
 		if !landed {
+			if beyond != "" {
+				if !c.Quiet {
+					fmt.Printf("Keeping %s: %s\n", name, beyond)
+				}
+				continue
+			}
 			// Not landed — possibly still a candidate, if its PR was closed
 			// without merging. A head name can carry both an old closed PR
 			// and a newer merged one; the merged claim wins and was already
 			// handled above.
-			if closedPRs[name] == 0 || mergedPRs[name] != 0 {
+			closed := closedPR(name)
+			if closed == nil || forge.merged[name] != nil {
 				continue
 			}
-			reason = fmt.Sprintf("PR #%d was closed without merging; its commits are NOT on %s", closedPRs[name], trunk)
+			reason = fmt.Sprintf("PR #%d was closed without merging; its commits are NOT on %s", closed.Number, trunk)
 		}
 
 		if confirm {
@@ -378,7 +416,11 @@ type cleanedBranch struct {
 // branchHasLanded reports whether a branch's work is already present on trunk,
 // by whichever merge strategy was used. The reason names the evidence, in
 // words fit for a deletion prompt; it is empty when the branch has not landed.
-func branchHasLanded(c *context.Context, name string, b *graph.BranchState, trunk string, mergedPRs map[string]int, forgeAnswered bool) (string, bool) {
+//
+// mergedPRs holds the merged PRs the caller vouches for, by branch name.
+// forgeKnows says the forge's silence about this branch is itself an answer:
+// it was asked about the branch and no PR for it merged.
+func branchHasLanded(c *context.Context, name string, b *graph.BranchState, trunk string, mergedPRs map[string]int, forgeKnows bool) (string, bool) {
 	base, baseErr := resolveBase(c, name, b, b.ParentBranchName == trunk)
 
 	// A branch with no commits of its own has not landed — it is simply empty.
@@ -415,16 +457,19 @@ func branchHasLanded(c *context.Context, name string, b *graph.BranchState, trun
 		return fmt.Sprintf("PR #%d merged", n), true
 	}
 
-	// When the forge answered, its "not merged" is as authoritative as its
-	// "merged", and the patch-equivalence fallbacks below are pure waste: they
-	// scan every trunk commit since the branch's base, for every tracked
-	// branch, on every sync — which balloons to minutes once branches sit
-	// unrestacked behind an active trunk. Stop here instead. The cost is a
-	// branch whose PR fell out of the query's 200-most-recently-updated
-	// window: it stays tracked until gh is unavailable or the branch is
-	// deleted by hand, but ancestry (test 1) still catches non-rewriting
-	// merges of any age.
-	if forgeAnswered {
+	// When the forge answered for this branch, its "not merged" is as
+	// authoritative as its "merged", and the patch-equivalence fallbacks below
+	// are pure waste: they scan every trunk commit since the branch's base,
+	// for every tracked branch, on every sync — which balloons to minutes
+	// once branches sit unrestacked behind an active trunk. Stop here instead.
+	//
+	// That holds only for an answer that covers the branch. The normal lookup
+	// asks about every tracked branch by name, so it does. The capped recent
+	// list it falls back to does not once it is cut off: a PR that merged
+	// before its last row is absent, not unmerged, and the fallbacks run —
+	// slow, but the alternative is a squash-merged branch that stays tracked
+	// forever.
+	if forgeKnows {
 		return "", false
 	}
 
@@ -452,14 +497,3 @@ func branchHasLanded(c *context.Context, name string, b *graph.BranchState, trun
 // confirmDelete asks the operator to approve one branch deletion. A variable
 // so tests can answer without a terminal.
 var confirmDelete = ui.Confirm
-
-// closedUnmergedHeads finds branches whose PR closed without merging. A
-// variable so tests can supply candidates without a GitHub remote.
-var closedUnmergedHeads = ghClosedUnmergedHeadBranches
-
-// mergedHeads finds branches with a merged PR, and openPRForHead the open PR
-// for one branch. Variables so tests can answer without a GitHub remote.
-var (
-	mergedHeads   = ghMergedHeadBranches
-	openPRForHead = ghOpenPRForHead
-)

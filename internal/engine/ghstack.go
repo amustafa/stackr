@@ -280,7 +280,7 @@ func linearSegments(g *graph.Graph, submitted []string) [][]string {
 // syncGitHubStacks registers the submitted branches as stacks on GitHub so the
 // remote reflects the local stack shape.
 //
-// Best-effort by design, matching ghMergedHeadBranches: the PRs are already
+// Best-effort by design, matching sync's PR lookup: the PRs are already
 // created and pushed by the time this runs, so a repository without the preview
 // enabled, an offline machine, or an older gh must not turn a successful submit
 // into a failure. Problems are reported, not fatal.

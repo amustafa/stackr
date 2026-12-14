@@ -140,79 +140,213 @@ func ghUpdatePRBase(number int, base string) error {
 	return nil
 }
 
-// ghMergedHeadBranches returns the head-branch names whose PRs are merged,
-// each keyed to its PR number, in a single batched query.
+// forgePR is one pull request as GitHub describes it. The JSON names are the
+// ones both `gh pr list --json` and the GraphQL API use.
+type forgePR struct {
+	Number      int    `json:"number"`
+	State       string `json:"state"` // OPEN, MERGED or CLOSED
+	Draft       bool   `json:"isDraft"`
+	HeadRefName string `json:"headRefName"`
+	// HeadOID is the PR's head commit: for a merged PR, the last commit that
+	// was part of it.
+	HeadOID string `json:"headRefOid"`
+	// CrossRepo is set when the head branch lives in another repository — a
+	// fork. Its head name says nothing about a branch of the same name here.
+	CrossRepo bool `json:"isCrossRepository"`
+}
+
+// prAsk is one tracked branch to ask GitHub about: by head name always, and
+// by PR number too when stackr recorded one.
+type prAsk struct {
+	Branch string
+	Number int // 0 when no PR is recorded for the branch
+}
+
+// prAnswer is what GitHub said about one prAsk.
+type prAnswer struct {
+	// Recorded is the PR with the recorded number, or nil when there was no
+	// number to ask about or GitHub has no PR by that number.
+	Recorded *forgePR
+	// ByName holds the PRs whose head ref has the branch's name, from any
+	// repository, most recently updated first.
+	ByName []forgePR
+	// Truncated is set when the name carries more PRs than ByName holds.
+	Truncated bool
+}
+
+const (
+	// prLookupChunk is how many branches go into one GraphQL request. Each
+	// costs two aliased fields; this keeps a request far below GitHub's node
+	// and complexity limits while a typical repository still fits in one.
+	prLookupChunk = 25
+	// prLookupPerName is how many PRs are read per head name. A name rarely
+	// carries more than two or three; past this the answer is marked
+	// Truncated rather than paged.
+	prLookupPerName = 20
+)
+
+// ghLookupPRs asks GitHub about exactly the given branches, with no cap on
+// how long ago their PRs were last touched: each recorded PR by number, and
+// every PR by head name — a branch can have a PR stackr never recorded, and a
+// name can carry several PRs over time.
 //
 // This is the only reliable way to detect a squash-merged or rebase-merged
 // branch: those strategies rewrite the commits when landing them, so no local
 // ancestry test will ever recognize them as merged.
 //
-// The second return reports whether GitHub actually answered. Callers need
-// the distinction because an empty set means two very different things: "none
-// of these branches merged" — trustworthy, and the forge's word is final — or
-// "gh is missing, offline, or errored" — the local fallbacks are all there is.
-// Best-effort by design either way: sync must still work with no network.
+// One GraphQL request per prLookupChunk branches, each under the usual
+// timeout. Any failure fails the whole lookup — a partial answer would be
+// trusted as complete — and the caller falls back to ghRecentPRs.
 //
 // dir is the repository the query is about. gh resolves the target repo from
 // the git remotes of its working directory, and this can differ from the
 // process cwd (`--cwd`, worktrees, tests) — an answer about the wrong repo
 // would be trusted as final and silently disable the local fallbacks.
-func ghMergedHeadBranches(dir string) (map[string]int, bool) {
-	merged := map[string]int{}
+func ghLookupPRs(dir string, asks []prAsk) (map[string]prAnswer, error) {
+	out := make(map[string]prAnswer, len(asks))
+	for start := 0; start < len(asks); start += prLookupChunk {
+		end := start + prLookupChunk
+		if end > len(asks) {
+			end = len(asks)
+		}
+		chunk := asks[start:end]
 
-	if err := ghCheckInstalled(); err != nil {
-		return merged, false
-	}
-
-	prs, ok := ghListPRHeads(dir, "merged")
-	if !ok {
-		return merged, false
-	}
-	for _, pr := range prs {
-		// The list is most-recently-updated first; for a head name reused
-		// across several merged PRs, the newest one is the relevant claim.
-		if pr.HeadRefName != "" && merged[pr.HeadRefName] == 0 {
-			merged[pr.HeadRefName] = pr.Number
+		stdout, err := ghGraphQL(dir, prLookupQuery(chunk))
+		if err != nil && len(stdout) == 0 {
+			return nil, err
+		}
+		// gh exits non-zero whenever the response carries errors, including
+		// the harmless "no PR by that number"; the body decides.
+		answers, perr := parsePRLookup(chunk, stdout)
+		if perr != nil {
+			return nil, perr
+		}
+		for name, a := range answers {
+			out[name] = a
 		}
 	}
-	return merged, true
+	return out, nil
 }
 
-// ghClosedUnmergedHeadBranches returns head-branch names that have a PR
-// closed WITHOUT merging, keyed to the newest such PR's number. A newer
-// merged PR can exist for the same head name; callers must let the merged
-// claim win, as cleanMergedBranches does.
-//
-// Deleting these branches discards work — their commits exist on no other
-// ref; see cleanMergedBranches for the consent policy that guards them.
-func ghClosedUnmergedHeadBranches(dir string) map[string]int {
-	closed := map[string]int{}
-
-	if err := ghCheckInstalled(); err != nil {
-		return closed
-	}
-
-	prs, ok := ghListPRHeads(dir, "closed")
-	if !ok {
-		return closed
-	}
-	for _, pr := range prs {
-		// gh routes --search through GitHub's search API, where "closed"
-		// includes merged PRs; the state field tells them apart. Keep only
-		// the newest claim per head name, as in ghMergedHeadBranches.
-		if pr.State == "CLOSED" && pr.HeadRefName != "" && closed[pr.HeadRefName] == 0 {
-			closed[pr.HeadRefName] = pr.Number
+// prLookupQuery builds the GraphQL document for one chunk of asks: alias n<i>
+// is the recorded PR of chunk[i], alias h<i> the PRs under its head name.
+func prLookupQuery(chunk []prAsk) string {
+	var q strings.Builder
+	q.WriteString("query($owner:String!,$name:String!){repository(owner:$owner,name:$name){\n")
+	for i, ask := range chunk {
+		if ask.Number > 0 {
+			fmt.Fprintf(&q, "n%d:pullRequest(number:%d){...pr}\n", i, ask.Number)
 		}
+		// A JSON string is a valid GraphQL string literal.
+		name, _ := json.Marshal(ask.Branch)
+		fmt.Fprintf(&q, "h%d:pullRequests(headRefName:%s,states:[OPEN,MERGED,CLOSED],first:%d,orderBy:{field:UPDATED_AT,direction:DESC}){totalCount nodes{...pr}}\n",
+			i, name, prLookupPerName)
 	}
-	return closed
+	q.WriteString("}}\nfragment pr on PullRequest{number state isDraft headRefName headRefOid isCrossRepository}")
+	return q.String()
+}
+
+// parsePRLookup reads the response to prLookupQuery(chunk).
+//
+// The only error tolerated is NOT_FOUND on a by-number alias: the recorded
+// number names no PR (a stale record), which is an answer. Anything else —
+// rate limiting, a missing repository, a by-name field that did not come
+// back — means the answer cannot be trusted as complete.
+func parsePRLookup(chunk []prAsk, body []byte) (map[string]prAnswer, error) {
+	var resp struct {
+		Data struct {
+			Repository map[string]json.RawMessage `json:"repository"`
+		} `json:"data"`
+		Errors []struct {
+			Type    string `json:"type"`
+			Path    []any  `json:"path"`
+			Message string `json:"message"`
+		} `json:"errors"`
+	}
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return nil, fmt.Errorf("failed to parse PR lookup: %w", err)
+	}
+	for _, e := range resp.Errors {
+		alias := ""
+		if len(e.Path) == 2 {
+			alias, _ = e.Path[1].(string)
+		}
+		if e.Type == "NOT_FOUND" && strings.HasPrefix(alias, "n") {
+			continue
+		}
+		return nil, fmt.Errorf("PR lookup failed: %s", e.Message)
+	}
+	if resp.Data.Repository == nil {
+		return nil, fmt.Errorf("PR lookup returned no repository")
+	}
+
+	out := make(map[string]prAnswer, len(chunk))
+	for i, ask := range chunk {
+		var ans prAnswer
+
+		if raw := resp.Data.Repository[fmt.Sprintf("n%d", i)]; len(raw) > 0 && string(raw) != "null" {
+			var pr forgePR
+			if err := json.Unmarshal(raw, &pr); err != nil {
+				return nil, fmt.Errorf("failed to parse PR #%d: %w", ask.Number, err)
+			}
+			ans.Recorded = &pr
+		}
+
+		raw := resp.Data.Repository[fmt.Sprintf("h%d", i)]
+		if len(raw) == 0 || string(raw) == "null" {
+			return nil, fmt.Errorf("PR lookup did not answer for branch %s", ask.Branch)
+		}
+		var byName struct {
+			TotalCount int       `json:"totalCount"`
+			Nodes      []forgePR `json:"nodes"`
+		}
+		if err := json.Unmarshal(raw, &byName); err != nil {
+			return nil, fmt.Errorf("failed to parse PRs for branch %s: %w", ask.Branch, err)
+		}
+		ans.ByName = byName.Nodes
+		ans.Truncated = byName.TotalCount > len(byName.Nodes)
+
+		out[ask.Branch] = ans
+	}
+	return out, nil
+}
+
+// ghGraphQL runs one GraphQL query against the repository of dir and returns
+// the response body. gh fills {owner} and {repo} in from dir's remotes. The
+// body is returned even alongside an error: gh exits non-zero for a response
+// that carries errors next to its data.
+func ghGraphQL(dir, query string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), ghTimeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, "gh", "api", "graphql",
+		"-F", "owner={owner}",
+		"-F", "name={repo}",
+		"-f", "query="+query)
+	cmd.Dir = dir
+	cmd.Env = append(cmd.Environ(), "GH_PROMPT_DISABLED=1")
+
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("gh api graphql timed out after %s", ghTimeout)
+		}
+		return stdout.Bytes(), fmt.Errorf("gh api graphql failed: %s: %w", strings.TrimSpace(stderr.String()), err)
+	}
+	return stdout.Bytes(), nil
 }
 
 // ghOpenPRForHead returns the number of an open PR whose head is the given
 // branch, or 0 when there is none. The bool reports whether GitHub answered.
 //
-// Asked per branch rather than batched like the merged and closed lists: a
-// repository can hold more open PRs than any one page, and an open PR left
-// untouched for weeks is exactly the one a recency-sorted page would miss.
+// Used only when the batched lookup (ghLookupPRs) is unavailable and sync is
+// working from the capped recent list. Asked per branch there rather than
+// from a third capped list: a repository can hold more open PRs than any one
+// page, and an open PR left untouched for weeks is exactly the one a
+// recency-sorted page would miss.
 func ghOpenPRForHead(dir, head string) (int, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), ghTimeout)
 	defer cancel()
@@ -233,7 +367,7 @@ func ghOpenPRForHead(dir, head string) (int, bool) {
 		return 0, false
 	}
 
-	var prs []ghPRHead
+	var prs []forgePR
 	if err := json.Unmarshal(stdout.Bytes(), &prs); err != nil {
 		return 0, false
 	}
@@ -243,28 +377,33 @@ func ghOpenPRForHead(dir, head string) (int, bool) {
 	return prs[0].Number, true
 }
 
-type ghPRHead struct {
-	HeadRefName string `json:"headRefName"`
-	Number      int    `json:"number"`
-	State       string `json:"state"`
-}
+// recentPRLimit is the row cap of ghRecentPRs. A result this long has been
+// cut off, and says nothing about PRs older than its last row.
+const recentPRLimit = 200
 
-// ghListPRHeads runs one batched `gh pr list` for the given state and returns
-// the raw entries, newest-updated first. The bool reports whether gh answered.
-func ghListPRHeads(dir, state string) ([]ghPRHead, bool) {
+// ghRecentPRs lists the repository's most recently updated PRs in the given
+// state ("merged" or "closed"), newest first, capped at recentPRLimit. The
+// bool reports whether gh answered.
+//
+// This is the fallback for when ghLookupPRs fails. It is repository-wide,
+// with no author or branch filter, so in a busy repository the cap covers
+// only a few days: a PR finished before that is simply absent, and absence
+// from a full list must be read as "unknown", never as "not merged".
+func ghRecentPRs(dir, state string) ([]forgePR, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), ghTimeout)
 	defer cancel()
 
-	// --limit caps the result at the 200 most recent matches of whatever the
-	// query sorts by. Without an explicit sort, gh orders by creation date, so
-	// a branch merged today but created long ago could fall outside the
-	// window. "sort:updated-desc" orders by recency of the state change
-	// instead, which is what determines whether cleanup needs to see it.
+	// Without an explicit sort, gh orders by creation date, so a branch merged
+	// today but created long ago could fall outside the window.
+	// "sort:updated-desc" orders by recency of the state change instead.
+	//
+	// gh routes --search through GitHub's search API, where "closed" includes
+	// merged PRs; callers tell them apart by the state field.
 	cmd := exec.CommandContext(ctx, "gh", "pr", "list",
 		"--state", state,
 		"--search", "sort:updated-desc",
-		"--limit", "200",
-		"--json", "headRefName,number,state")
+		"--limit", fmt.Sprint(recentPRLimit),
+		"--json", "headRefName,number,state,isDraft,headRefOid,isCrossRepository")
 	cmd.Dir = dir
 	cmd.Env = append(cmd.Environ(), "GH_PROMPT_DISABLED=1")
 
@@ -276,7 +415,7 @@ func ghListPRHeads(dir, state string) ([]ghPRHead, bool) {
 		return nil, false
 	}
 
-	var prs []ghPRHead
+	var prs []forgePR
 	if err := json.Unmarshal(stdout.Bytes(), &prs); err != nil {
 		return nil, false
 	}
