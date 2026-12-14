@@ -77,7 +77,8 @@ func (r *Runner) DeleteBranchAt(name, oid string) (bool, error) {
 // "branch x is ", or "" if none is.
 //
 // A branch is in use when it is checked out, and also when a worktree has
-// detached HEAD part-way through rebasing or bisecting it: git writes the
+// detached HEAD part-way through rebasing or bisecting it, or through a
+// `rebase --update-refs` of a branch stacked above it: git writes the
 // branch's ref when that operation finishes, so deleting it in the meantime
 // breaks the operation. `git worktree list` shows such a worktree as merely
 // detached, so the operation's own state files are read — the same ones
@@ -105,6 +106,12 @@ func (r *Runner) BranchInUse(name string) (string, error) {
 				return "being rebased in " + e.Path, nil
 			}
 		}
+		// `rebase --update-refs` also moves the branches that sit inside the
+		// range it is replaying. It lists them here — ref, old tip, new tip,
+		// a line each — and rewrites every one when the rebase finishes.
+		if stateFileHasLine(filepath.Join(gitDir, "rebase-merge/update-refs"), ref) {
+			return "being updated by a rebase in " + e.Path, nil
+		}
 		// BISECT_START holds what bisect will return to: a branch's short
 		// name, or a commit when it began on a detached HEAD.
 		if stateFileIs(filepath.Join(gitDir, "BISECT_START"), name) {
@@ -119,6 +126,20 @@ func (r *Runner) BranchInUse(name string) (string, error) {
 func stateFileIs(path, want string) bool {
 	data, err := os.ReadFile(path)
 	return err == nil && strings.TrimSpace(string(data)) == want
+}
+
+// stateFileHasLine reports whether any line of the file at path is exactly want.
+func stateFileHasLine(path, want string) bool {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.TrimSpace(line) == want {
+			return true
+		}
+	}
+	return false
 }
 
 // RenameBranch renames a branch.

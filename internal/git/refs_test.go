@@ -315,3 +315,43 @@ func TestDeleteBranchAt_RefusesBranchBeingBisectedInAnotherWorktree(t *testing.T
 		t.Fatal("branch that is mid-bisect was deleted")
 	}
 }
+
+// `rebase --update-refs` on a branch above also rewrites the branches inside
+// the range when it finishes, without naming them as the branch being rebased.
+func TestDeleteBranchAt_RefusesBranchARebaseAboveWillUpdate(t *testing.T) {
+	r, trunk := newRefsRepo(t)
+	mustGit(t, r, "checkout", "-b", "mid")
+	writeFile(t, r, "f.txt", "mid side")
+	mustGit(t, r, "add", "f.txt")
+	mustGit(t, r, "commit", "-m", "mid")
+	mustGit(t, r, "checkout", "-b", "top")
+	commitNew(t, r, "top.txt")
+	mustGit(t, r, "checkout", trunk)
+	writeFile(t, r, "f.txt", "trunk side")
+	mustGit(t, r, "add", "f.txt")
+	mustGit(t, r, "commit", "-m", "trunk")
+
+	wtDir := filepath.Join(t.TempDir(), "wt")
+	mustGit(t, r, "worktree", "add", wtDir, "top")
+	wt := &Runner{Dir: wtDir}
+	if _, err := wt.RunGitCapture("rebase", "--update-refs", trunk); err == nil {
+		t.Fatal("setup: the rebase was meant to stop on a conflict")
+	}
+
+	tip := mustGit(t, r, "rev-parse", "mid")
+	deleted, err := r.DeleteBranchAt("mid", tip)
+	if err == nil || deleted {
+		t.Fatalf("deleted a branch a paused rebase will update: deleted=%v err=%v", deleted, err)
+	}
+	if !strings.Contains(err.Error(), "updated by a rebase") {
+		t.Errorf("error %q does not say a rebase will update the branch", err)
+	}
+	if exists, _ := r.BranchExists("mid"); !exists {
+		t.Fatal("branch a paused rebase will update was deleted")
+	}
+
+	mustGit(t, wt, "rebase", "--abort")
+	if deleted, err := r.DeleteBranchAt("mid", tip); err != nil || !deleted {
+		t.Fatalf("after the rebase ended: deleted=%v err=%v, want it deleted", deleted, err)
+	}
+}
