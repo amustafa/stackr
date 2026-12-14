@@ -17,8 +17,8 @@
     },
     "sync-ctrl-c-cancels": {
       "parentBranchName": "sync-explicit-pr-lookup",
-      "parentBranchRevision": "e6aa3fad1bc9739cfcaac90e7141cdf3298da62b",
-      "branchRevision": "29409a61c73ffc31f7b477031fa927f949cb4787",
+      "parentBranchRevision": "c7f18e649db0a34ce37b59dfccd7871fdab2e386",
+      "branchRevision": "0d108457e086d66e5b70d9e93b149d7b1d4bea0d",
       "children": []
     },
     "sync-explicit-pr-lookup": {
