@@ -2,6 +2,8 @@ package git
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -52,12 +54,13 @@ func (r *Runner) DeleteBranchQuiet(name string) error {
 // It is for callers that decided to delete on the strength of what the branch
 // held at a known commit: anything committed to it since — from another
 // worktree, say — was not part of that decision. Like `git branch -D`, it
-// refuses a branch that is checked out in any worktree.
+// refuses a branch that any worktree is using: checked out there, or being
+// rebased or bisected there.
 func (r *Runner) DeleteBranchAt(name, oid string) (bool, error) {
-	if wt, err := r.WorktreeForBranch(name); err != nil {
+	if use, err := r.BranchInUse(name); err != nil {
 		return false, err
-	} else if wt != "" {
-		return false, fmt.Errorf("branch %s is checked out in %s", name, wt)
+	} else if use != "" {
+		return false, fmt.Errorf("branch %s is %s", name, use)
 	}
 	if _, err := r.RunGitCapture("update-ref", "-d", "refs/heads/"+name, oid); err != nil {
 		if now, rerr := r.RevParse("refs/heads/" + name); rerr != nil || now != oid {
@@ -68,6 +71,54 @@ func (r *Runner) DeleteBranchAt(name, oid string) (bool, error) {
 	// update-ref leaves the branch's config section behind; `branch -D` does not.
 	_, _ = r.RunGitCapture("config", "--remove-section", "branch."+name)
 	return true, nil
+}
+
+// BranchInUse reports how a worktree is using the branch, in words that follow
+// "branch x is ", or "" if none is.
+//
+// A branch is in use when it is checked out, and also when a worktree has
+// detached HEAD part-way through rebasing or bisecting it: git writes the
+// branch's ref when that operation finishes, so deleting it in the meantime
+// breaks the operation. `git worktree list` shows such a worktree as merely
+// detached, so the operation's own state files are read — the same ones
+// `git branch -D` consults before it refuses.
+func (r *Runner) BranchInUse(name string) (string, error) {
+	entries, err := r.WorktreeList()
+	if err != nil {
+		return "", err
+	}
+	for _, e := range entries {
+		if e.Branch == name {
+			return "checked out in " + e.Path, nil
+		}
+	}
+	ref := "refs/heads/" + name
+	for _, e := range entries {
+		wt := *r
+		wt.Dir = e.Path
+		gitDir, err := wt.RunGitCapture("rev-parse", "--absolute-git-dir")
+		if err != nil {
+			continue // a worktree whose directory is gone is running nothing
+		}
+		for _, f := range []string{"rebase-merge/head-name", "rebase-apply/head-name"} {
+			if stateFileIs(filepath.Join(gitDir, f), ref) {
+				return "being rebased in " + e.Path, nil
+			}
+		}
+		// BISECT_START holds what bisect will return to: a branch's short
+		// name, or a commit when it began on a detached HEAD.
+		if stateFileIs(filepath.Join(gitDir, "BISECT_START"), name) {
+			return "being bisected in " + e.Path, nil
+		}
+	}
+	return "", nil
+}
+
+// stateFileIs reports whether the file at path holds exactly want, ignoring
+// surrounding whitespace. A missing file holds nothing.
+func stateFileIs(path, want string) bool {
+	data, err := os.ReadFile(path)
+	return err == nil && strings.TrimSpace(string(data)) == want
 }
 
 // RenameBranch renames a branch.

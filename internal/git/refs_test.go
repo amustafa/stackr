@@ -241,3 +241,77 @@ func TestDeleteBranchAt(t *testing.T) {
 		t.Error("branch still exists")
 	}
 }
+
+// A worktree part-way through rebasing or bisecting a branch has detached
+// HEAD, so it does not show as having the branch checked out — but git writes
+// the branch's ref when the operation ends. `git branch -D` refuses such a
+// branch, and so must the compare-and-delete that replaced it.
+func TestDeleteBranchAt_RefusesBranchBeingRebasedInAnotherWorktree(t *testing.T) {
+	r, trunk := newRefsRepo(t)
+	mustGit(t, r, "checkout", "-b", "feature")
+	writeFile(t, r, "f.txt", "feature side")
+	mustGit(t, r, "add", "f.txt")
+	mustGit(t, r, "commit", "-m", "feature")
+	mustGit(t, r, "checkout", trunk)
+	writeFile(t, r, "f.txt", "trunk side")
+	mustGit(t, r, "add", "f.txt")
+	mustGit(t, r, "commit", "-m", "trunk")
+
+	wtDir := filepath.Join(t.TempDir(), "wt")
+	mustGit(t, r, "worktree", "add", wtDir, "feature")
+	wt := &Runner{Dir: wtDir}
+	if _, err := wt.RunGitCapture("rebase", trunk); err == nil {
+		t.Fatal("setup: the rebase was meant to stop on a conflict")
+	}
+	if wtPath, _ := r.WorktreeForBranch("feature"); wtPath != "" {
+		t.Fatalf("setup: feature still shows as checked out in %s; the rebase should have detached HEAD", wtPath)
+	}
+
+	tip := mustGit(t, r, "rev-parse", "feature")
+	deleted, err := r.DeleteBranchAt("feature", tip)
+	if err == nil || deleted {
+		t.Fatalf("deleted a branch that is mid-rebase: deleted=%v err=%v", deleted, err)
+	}
+	if !strings.Contains(err.Error(), "being rebased") {
+		t.Errorf("error %q does not say the branch is being rebased", err)
+	}
+	if exists, _ := r.BranchExists("feature"); !exists {
+		t.Fatal("branch that is mid-rebase was deleted")
+	}
+
+	// Once the rebase is over the branch is free again.
+	mustGit(t, wt, "rebase", "--abort")
+	mustGit(t, wt, "checkout", "--detach")
+	if deleted, err := r.DeleteBranchAt("feature", tip); err != nil || !deleted {
+		t.Fatalf("after the rebase ended: deleted=%v err=%v, want it deleted", deleted, err)
+	}
+}
+
+func TestDeleteBranchAt_RefusesBranchBeingBisectedInAnotherWorktree(t *testing.T) {
+	r, trunk := newRefsRepo(t)
+	mustGit(t, r, "checkout", "-b", "feature")
+	commitNew(t, r, "one.txt")
+	commitNew(t, r, "two.txt")
+	commitNew(t, r, "three.txt")
+	mustGit(t, r, "checkout", trunk)
+
+	wtDir := filepath.Join(t.TempDir(), "wt")
+	mustGit(t, r, "worktree", "add", wtDir, "feature")
+	wt := &Runner{Dir: wtDir}
+	mustGit(t, wt, "bisect", "start", "HEAD", "HEAD~3")
+	if wtPath, _ := r.WorktreeForBranch("feature"); wtPath != "" {
+		t.Fatalf("setup: feature still shows as checked out in %s; bisect should have detached HEAD", wtPath)
+	}
+
+	tip := mustGit(t, r, "rev-parse", "feature")
+	deleted, err := r.DeleteBranchAt("feature", tip)
+	if err == nil || deleted {
+		t.Fatalf("deleted a branch that is mid-bisect: deleted=%v err=%v", deleted, err)
+	}
+	if !strings.Contains(err.Error(), "being bisected") {
+		t.Errorf("error %q does not say the branch is being bisected", err)
+	}
+	if exists, _ := r.BranchExists("feature"); !exists {
+		t.Fatal("branch that is mid-bisect was deleted")
+	}
+}

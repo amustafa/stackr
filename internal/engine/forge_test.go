@@ -666,3 +666,36 @@ func TestCleanMergedBranches_DeletedBranchLosesItsPRRecord(t *testing.T) {
 		t.Error("another branch's PR record was removed")
 	}
 }
+
+// While sync waits at a prompt, a deleted branch's name can be reused in
+// another worktree and submitted. The record that submit wrote belongs to the
+// new branch: only the deleted branch's own record may be dropped.
+func TestDropPRRecords_OnlyDropsTheRecordTheDeletedBranchHad(t *testing.T) {
+	latest := &store.PRInfo{Branches: map[string]*store.BranchPR{
+		"same":     {Number: 7},  // still the deleted branch's PR
+		"reused":   {Number: 12}, // name reused; a new PR took the record over
+		"appeared": {Number: 13}, // the deleted branch never had a record
+		"other":    {Number: 3},  // not a branch sync deleted
+	}}
+	cleaned := []cleanedBranch{
+		{Name: "same", recordedPR: 7},
+		{Name: "reused", recordedPR: 8},
+		{Name: "appeared"},
+		{Name: "gone", recordedPR: 9}, // its record is already gone
+	}
+
+	if !dropPRRecords(latest, cleaned) {
+		t.Fatal("dropPRRecords reported no change, want the stale record dropped")
+	}
+	if _, ok := latest.Branches["same"]; ok {
+		t.Error("the deleted branch's own record was kept")
+	}
+	for name, number := range map[string]int{"reused": 12, "appeared": 13, "other": 3} {
+		if pr := latest.Branches[name]; pr == nil || pr.Number != number {
+			t.Errorf("record for %s = %v, want PR #%d kept", name, pr, number)
+		}
+	}
+	if dropPRRecords(latest, cleaned) {
+		t.Error("a second pass reported a change with nothing left to drop")
+	}
+}

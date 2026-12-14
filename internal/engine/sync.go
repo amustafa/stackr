@@ -440,21 +440,20 @@ func cleanMergedBranches(c *context.Context, g *graph.Graph, trunk string, confi
 		// A recreated branch of the same name must start with no claim on the
 		// remote (ADR-0014).
 		_ = c.Store.DeletePushRecordsForBranch(name)
-		cleaned = append(cleaned, cleanedBranch{Name: name, Reason: reason})
+		done := cleanedBranch{Name: name, Reason: reason}
+		if prInfo != nil {
+			if pr := prInfo.Branches[name]; pr != nil {
+				done.recordedPR = pr.Number
+			}
+		}
+		cleaned = append(cleaned, done)
 	}
 
 	// Nor may it inherit the deleted branch's PR: that record would have the
 	// next sync ask GitHub about a PR the new branch never had.
 	if len(cleaned) > 0 {
 		_ = c.Store.UpdatePRInfo(func(latest *store.PRInfo) bool {
-			changed := false
-			for _, cb := range cleaned {
-				if _, ok := latest.Branches[cb.Name]; ok {
-					delete(latest.Branches, cb.Name)
-					changed = true
-				}
-			}
-			return changed
+			return dropPRRecords(latest, cleaned)
 		})
 	}
 	return cleaned
@@ -464,6 +463,29 @@ func cleanMergedBranches(c *context.Context, g *graph.Graph, trunk string, confi
 type cleanedBranch struct {
 	Name   string
 	Reason string
+	// recordedPR is the PR number pr_info.json held for the branch when sync
+	// read it, or 0 if it held none.
+	recordedPR int
+}
+
+// dropPRRecords removes the PR records of the branches sync deleted from
+// latest, and reports whether it removed any. A record goes only if it is
+// still the one the deleted branch had. The name may have been reused while
+// sync sat at a prompt — recreated in another worktree and submitted — and a
+// record for a different PR, or one that appeared where there was none,
+// belongs to that new branch.
+func dropPRRecords(latest *store.PRInfo, cleaned []cleanedBranch) bool {
+	changed := false
+	for _, cb := range cleaned {
+		if cb.recordedPR == 0 {
+			continue
+		}
+		if pr := latest.Branches[cb.Name]; pr != nil && pr.Number == cb.recordedPR {
+			delete(latest.Branches, cb.Name)
+			changed = true
+		}
+	}
+	return changed
 }
 
 // branchHasLanded reports whether a branch's work is already present on trunk,
