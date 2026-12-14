@@ -1,0 +1,23 @@
+go.mod
+  s_a87ea24bf2ee9d::t_7a2ba8dcc82f70 9-10
+internal/ui/confirm_test.go
+  s_a87ea24bf2ee9d::t_7a2ba8dcc82f70 4,8-9,37-87
+internal/ui/confirm.go
+  s_a87ea24bf2ee9d::t_100bf3b63059d9 9-10,23-24,33-34,53-59,61-81,88-92
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "5894d633f50ec348e2320bb019e97282c75f615d",
+  "prompts": {},
+  "sessions": {
+    "s_a87ea24bf2ee9d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "70ee1867-476f-4fbb-9104-6a3f7abca91a",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Adam Mustafa <amustafa@hiddenroad.com>"
+    }
+  }
+}
