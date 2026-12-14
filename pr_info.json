@@ -327,7 +327,7 @@
     "sync-ctrl-c-cancels": {
       "number": 68,
       "title": "fix(sync): Ctrl-C at a deletion prompt cancels the cleanup, deleting nothing",
-      "state": "OPEN",
+      "state": "MERGED",
       "url": "https://github.com/amustafa/stackr/pull/68",
       "baseBranch": "sync-explicit-pr-lookup",
       "stackNumber": 69
@@ -335,7 +335,7 @@
     "sync-explicit-pr-lookup": {
       "number": 67,
       "title": "fix(sync): ask GitHub about exactly the tracked branches, with no row cap",
-      "state": "OPEN",
+      "state": "MERGED",
       "url": "https://github.com/amustafa/stackr/pull/67",
       "baseBranch": "main",
       "stackNumber": 69
