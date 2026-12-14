@@ -1,0 +1,29 @@
+internal/engine/ghstack.go
+  s_a87ea24bf2ee9d::t_c0facbad372e46 283
+internal/engine/sync_test.go
+  s_a87ea24bf2ee9d::t_91a993223cdabd 5,333-338,341-349,351-352,354,357-411,488,673
+internal/engine/github.go
+  s_a87ea24bf2ee9d::t_c0facbad372e46 143-191,197-199,205-212,214-226,228-229,231-238,240-243,245-246,249,251-267,269-285,287-309,311-335,337,339,345-349,370,380-382,384-392,396-401,405-406,418
+internal/engine/forge_test.go
+  s_a87ea24bf2ee9d::t_87dd754144bdf8 1-539
+internal/engine/sync.go
+  s_a87ea24bf2ee9d::t_08218f74c19c2d 192-202,204-210,220,223-224,227-228,232-240,243-244,246,269-284,286-291,296-297,300,419-423,460-472
+internal/engine/forge.go
+  s_a87ea24bf2ee9d::t_4774f86eabd342 1-303
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "8a4cc84fb2c7a8323752a4d64058b6b653fbf902",
+  "prompts": {},
+  "sessions": {
+    "s_a87ea24bf2ee9d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "70ee1867-476f-4fbb-9104-6a3f7abca91a",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Adam Mustafa <amustafa@hiddenroad.com>"
+    }
+  }
+}
