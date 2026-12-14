@@ -16,6 +16,7 @@ type Backend interface {
 
 	ReadPRInfo() (*PRInfo, error)
 	WritePRInfo(info *PRInfo) error
+	UpdatePRInfo(apply func(*PRInfo) bool) error
 
 	ReadRebaseState() (*RebaseState, error)
 	WriteRebaseState(rs *RebaseState) error

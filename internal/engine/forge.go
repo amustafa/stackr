@@ -38,6 +38,13 @@ type forgeView struct {
 	// its last row is simply not in it.
 	windowFull bool
 
+	// fallback is set when the view came from the capped recent list, which
+	// says nothing about open PRs: those are asked about per branch, and only
+	// for the branches in openAsked so far. dir is where to ask.
+	fallback  bool
+	dir       string
+	openAsked map[string]bool
+
 	open   map[string]*forgePR
 	merged map[string]*forgePR
 	closed map[string]*forgePR // closed without merging
@@ -63,6 +70,7 @@ func newForgeView() *forgeView {
 		openUnknown: map[string]bool{},
 		foreign:     map[string]bool{},
 		recorded:    map[string]*forgePR{},
+		openAsked:   map[string]bool{},
 	}
 }
 
@@ -71,6 +79,25 @@ func newForgeView() *forgeView {
 // tests be skipped for it.
 func (v *forgeView) knowsNotMerged(name string) bool {
 	return v.answered && !v.windowFull && !v.openUnknown[name] && !v.foreign[name]
+}
+
+// askOpen makes sure the view knows whether the branch has an open PR. The
+// batched lookup always does. The fallback only asked about branches with a
+// finished PR, so a branch that the local tests are about to nominate — which
+// they can, once a cut-off list stops vouching for "not merged" — is asked
+// about here, before anything is deleted on their word.
+func (v *forgeView) askOpen(name string) {
+	if !v.fallback || v.openAsked[name] {
+		return
+	}
+	v.openAsked[name] = true
+	number, answered := openPRForHead(v.dir, name)
+	switch {
+	case !answered:
+		v.openUnknown[name] = true
+	case number != 0:
+		v.add(name, forgePR{Number: number, State: "OPEN", HeadRefName: name})
+	}
 }
 
 // add files pr under the branch. Within one state the highest-numbered PR —
@@ -162,6 +189,8 @@ func surveyForge(c *context.Context, g *graph.Graph, prInfo *store.PRInfo, wantC
 		return v
 	}
 	v.answered = true
+	v.fallback = true
+	v.dir = c.Git.Dir
 	v.windowFull = len(mergedRows) >= recentPRLimit
 
 	byNumber := map[int]string{}
@@ -205,15 +234,8 @@ func surveyForge(c *context.Context, g *graph.Graph, prInfo *store.PRInfo, wantC
 	// The recent lists say nothing about open PRs, so every branch with a
 	// finished one is asked about individually.
 	for _, ask := range asks {
-		if v.merged[ask.Branch] == nil && v.closed[ask.Branch] == nil {
-			continue
-		}
-		number, answered := openPRForHead(c.Git.Dir, ask.Branch)
-		switch {
-		case !answered:
-			v.openUnknown[ask.Branch] = true
-		case number != 0:
-			v.add(ask.Branch, forgePR{Number: number, State: "OPEN", HeadRefName: ask.Branch})
+		if v.merged[ask.Branch] != nil || v.closed[ask.Branch] != nil {
+			v.askOpen(ask.Branch)
 		}
 	}
 	return v
@@ -221,8 +243,10 @@ func surveyForge(c *context.Context, g *graph.Graph, prInfo *store.PRInfo, wantC
 
 // refreshPRStates brings the state cached in prInfo up to date with what the
 // forge reported, and reports whether anything changed. Only a branch's
-// recorded PR is touched — matched by number, so a different PR that merely
-// shares the head name never overwrites the record.
+// recorded PR is touched — matched by number against the prInfo it is handed,
+// so a different PR that merely shares the head name never overwrites the
+// record, and neither does an answer about a number the record has since
+// moved on from.
 func refreshPRStates(prInfo *store.PRInfo, v *forgeView) bool {
 	if prInfo == nil {
 		return false
@@ -245,25 +269,27 @@ func refreshPRStates(prInfo *store.PRInfo, v *forgeView) bool {
 	return changed
 }
 
-// workBeyondMergedPR checks that a merged PR accounts for everything on the
-// local branch. It returns "" when it does, and otherwise the reason it does
-// not, worded to follow "Keeping <branch>: ".
+// workBeyondPR checks that a finished PR accounts for everything on the local
+// branch. It returns "" when it does, and otherwise the reason it does not,
+// worded to follow "Keeping <branch>: ". did says how the PR finished
+// ("merged", "was closed").
 //
 // A merged PR proves that the PR's commits landed — not that the branch's
 // did. The two differ when work was committed locally after the last push,
 // and when the name was reused for a new branch after an older PR under the
-// same name merged. Deleting on the PR's word alone would discard that work.
+// same name finished. Deleting on the PR's word alone would discard that
+// work; offering to delete it would cite a PR that never held it.
 //
 // A local tip that was merely restacked is not "work beyond the PR": its
 // commits have different SHAs but the same patches, so the comparison is by
 // patch equivalence over the branch's own commits.
-func workBeyondMergedPR(c *context.Context, name string, b *graph.BranchState, trunk string, pr *forgePR) string {
+func workBeyondPR(c *context.Context, name string, b *graph.BranchState, trunk string, pr *forgePR, did string) string {
 	tip, err := c.Git.RevParse(name)
 	if err != nil {
-		return fmt.Sprintf("PR #%d merged, but the branch's tip could not be read to compare against it", pr.Number)
+		return fmt.Sprintf("PR #%d %s, but the branch's tip could not be read to compare against it", pr.Number, did)
 	}
 	if pr.HeadOID == "" {
-		return fmt.Sprintf("PR #%d merged, but GitHub did not say which commit it ended on, so the branch cannot be compared against it", pr.Number)
+		return fmt.Sprintf("PR #%d %s, but GitHub did not say which commit it ended on, so the branch cannot be compared against it", pr.Number, did)
 	}
 	if tip == pr.HeadOID {
 		return ""
@@ -271,13 +297,13 @@ func workBeyondMergedPR(c *context.Context, name string, b *graph.BranchState, t
 	if !c.Git.ObjectExists(pr.HeadOID) {
 		_ = fetchPRHead(c, pr.Number)
 		if !c.Git.ObjectExists(pr.HeadOID) {
-			return fmt.Sprintf("PR #%d merged, but its last commit (%.7s) is not in this repository and could not be fetched, so the branch cannot be compared against it", pr.Number, pr.HeadOID)
+			return fmt.Sprintf("PR #%d %s, but its last commit (%.7s) is not in this repository and could not be fetched, so the branch cannot be compared against it", pr.Number, did, pr.HeadOID)
 		}
 	}
 	if behind, err := c.Git.IsAncestor(tip, pr.HeadOID); err == nil && behind {
 		return ""
 	}
-	beyond := fmt.Sprintf("PR #%d merged, but the branch has commits that are not in that PR (which ended on %.7s)", pr.Number, pr.HeadOID)
+	beyond := fmt.Sprintf("PR #%d %s, but the branch has commits that are not in that PR (which ended on %.7s)", pr.Number, did, pr.HeadOID)
 	base, err := resolveBase(c, name, b, b.ParentBranchName == trunk)
 	if err != nil {
 		return beyond
@@ -285,6 +311,8 @@ func workBeyondMergedPR(c *context.Context, name string, b *graph.BranchState, t
 	if has, err := c.Git.HasCommitsSince(base.SHA, name); err == nil && !has {
 		return "" // nothing of its own to lose; branchHasLanded's empty-branch guard decides
 	}
+	// AllCommitsUpstream also refuses a range holding a merge commit the PR
+	// lacks: patch IDs cannot vouch for what a merge itself changed.
 	if covered, err := c.Git.AllCommitsUpstream(pr.HeadOID, name, base.SHA); err == nil && covered {
 		return ""
 	}

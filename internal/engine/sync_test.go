@@ -368,7 +368,8 @@ func stubClosedPRs(t *testing.T, closed map[string]int) {
 		}
 		var rows []forgePR
 		for name, n := range closed {
-			rows = append(rows, forgePR{Number: n, State: "CLOSED", HeadRefName: name})
+			tip, _ := (&git.Runner{Dir: dir}).RevParse(name)
+			rows = append(rows, forgePR{Number: n, State: "CLOSED", HeadRefName: name, HeadOID: tip})
 		}
 		return rows, true
 	}

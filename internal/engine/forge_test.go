@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/amustafa/stackr/internal/context"
+	"github.com/amustafa/stackr/internal/graph"
 	"github.com/amustafa/stackr/internal/store"
 )
 
@@ -25,7 +26,9 @@ func recordPR(t *testing.T, c *context.Context, branch string, pr store.BranchPR
 }
 
 // clean runs cleanMergedBranches against the stored graph and returns what it
-// deleted and what it printed.
+// deleted and what it printed. The graph it ran on is kept in lastCleanGraph:
+// cleanup edits that instance and leaves persisting it to Sync, so it is the
+// one to inspect.
 func clean(t *testing.T, c *context.Context, trunk string, confirm bool) ([]cleanedBranch, string) {
 	t.Helper()
 	c.Quiet = false
@@ -33,10 +36,13 @@ func clean(t *testing.T, c *context.Context, trunk string, confirm bool) ([]clea
 	if err != nil {
 		t.Fatalf("read graph: %v", err)
 	}
+	lastCleanGraph = g
 	var cleaned []cleanedBranch
 	out := captureStdout(t, func() { cleaned = cleanMergedBranches(c, g, trunk, confirm) })
 	return cleaned, out
 }
+
+var lastCleanGraph *graph.Graph
 
 func wantCleaned(t *testing.T, c *context.Context, cleaned []cleanedBranch, reason string) {
 	t.Helper()
@@ -49,6 +55,9 @@ func wantCleaned(t *testing.T, c *context.Context, cleaned []cleanedBranch, reas
 	if exists, _ := c.Git.BranchExists("feature"); exists {
 		t.Error("feature still exists in git")
 	}
+	if lastCleanGraph.Has("feature") {
+		t.Error("feature is still in the graph")
+	}
 }
 
 func wantKept(t *testing.T, c *context.Context, cleaned []cleanedBranch) {
@@ -59,7 +68,7 @@ func wantKept(t *testing.T, c *context.Context, cleaned []cleanedBranch) {
 	if exists, _ := c.Git.BranchExists("feature"); !exists {
 		t.Error("feature was deleted")
 	}
-	if g, _ := c.Store.ReadGraph(); !g.Has("feature") {
+	if !lastCleanGraph.Has("feature") {
 		t.Error("feature was dropped from the graph")
 	}
 }
@@ -285,7 +294,7 @@ func TestCleanMergedBranches_Lookup_ClosedPR_NeedsExplicitConsent(t *testing.T) 
 	c, trunk := newBaseRepo(t)
 	unlandedFeature(t, c, trunk)
 	stubLookup(t, map[string]prAnswer{
-		"feature": {ByName: []forgePR{{Number: 12, State: "CLOSED", HeadRefName: "feature"}}},
+		"feature": {ByName: []forgePR{{Number: 12, State: "CLOSED", HeadRefName: "feature", HeadOID: tipOf(t, c, "feature")}}},
 	})
 
 	cleaned, _ := clean(t, c, trunk, false)
@@ -535,5 +544,125 @@ func TestGHLookupPRs_ChunksLargeBranchSets(t *testing.T) {
 	data, _ := os.ReadFile(calls)
 	if n := strings.Count(string(data), "x"); n != 3 {
 		t.Errorf("gh ran %d times, want 3 requests for %d branches", n, len(asks))
+	}
+}
+
+// With the recent list cut off, the local tests run for a branch absent from
+// it — and the fallback never asked whether that branch has an open PR,
+// because it had no finished one. It must ask before deleting on local proof.
+func TestCleanMergedBranches_Fallback_FullWindow_OpenPRKeepsLocallyLandedBranch(t *testing.T) {
+	c, trunk := newBaseRepo(t)
+	squashMergeFeatureLocally(t, c, trunk)
+	stubFallback(t, unrelatedMergedRows(recentPRLimit))
+	openPRForHead = func(_, head string) (int, bool) { return map[string]int{"feature": 9}[head], true }
+
+	cleaned, out := clean(t, c, trunk, false)
+
+	wantKept(t, c, cleaned)
+	if !strings.Contains(out, "Keeping feature") || !strings.Contains(out, "#9") {
+		t.Errorf("expected a note naming the open PR, got %q", out)
+	}
+}
+
+// And not knowing is still not permission.
+func TestCleanMergedBranches_Fallback_FullWindow_OpenCheckFails_KeepsBranch(t *testing.T) {
+	c, trunk := newBaseRepo(t)
+	squashMergeFeatureLocally(t, c, trunk)
+	stubFallback(t, unrelatedMergedRows(recentPRLimit))
+	openPRForHead = func(string, string) (int, bool) { return 0, false }
+
+	cleaned, out := clean(t, c, trunk, false)
+
+	wantKept(t, c, cleaned)
+	if !strings.Contains(out, "did not say whether") {
+		t.Errorf("expected a note that the open state is unknown, got %q", out)
+	}
+}
+
+// The verdict and the operator's consent are about the branch as it stood. A
+// commit that lands on it while the prompt is up — from another worktree —
+// was never judged, so the branch must survive.
+func TestCleanMergedBranches_BranchMovesDuringPrompt_IsNotDeleted(t *testing.T) {
+	c, trunk := newBaseRepo(t)
+	unlandedFeature(t, c, trunk)
+	stubLookup(t, map[string]prAnswer{
+		"feature": {ByName: []forgePR{{Number: 7, State: "MERGED", HeadRefName: "feature", HeadOID: tipOf(t, c, "feature")}}},
+	})
+	orig := confirmDelete
+	confirmDelete = func(string) (bool, error) {
+		newTip, err := c.Git.RunGitCapture("commit-tree", "-p", "feature", "-m", "landed during the prompt", "feature^{tree}")
+		if err != nil {
+			t.Fatalf("commit-tree: %v", err)
+		}
+		if _, err := c.Git.RunGitCapture("update-ref", "refs/heads/feature", newTip); err != nil {
+			t.Fatalf("update-ref: %v", err)
+		}
+		return true, nil
+	}
+	t.Cleanup(func() { confirmDelete = orig })
+
+	cleaned, out := clean(t, c, trunk, true)
+
+	wantKept(t, c, cleaned)
+	if got, _ := c.Git.RunGitCapture("log", "-1", "--format=%s", "feature"); got != "landed during the prompt" {
+		t.Errorf("feature tip subject = %q, want the commit that landed during the prompt", got)
+	}
+	if !strings.Contains(out, "changed while sync was deciding") {
+		t.Errorf("expected a note that the branch changed, got %q", out)
+	}
+}
+
+// A closed PR recorded for a name says nothing about a branch recreated under
+// that name with different work. Offering to delete it would cite a PR that
+// never held these commits.
+func TestCleanMergedBranches_ClosedPRForRecreatedBranch_IsNotOffered(t *testing.T) {
+	c, trunk := newBaseRepo(t)
+	// What the old, closed PR held: a commit that is not part of feature.
+	if _, err := c.Git.RunGitCapture("checkout", "-b", "old-incarnation"); err != nil {
+		t.Fatal(err)
+	}
+	commitFile(t, c, "old.txt", "the old attempt", "feat: old attempt")
+	oldHead := tipOf(t, c, "old-incarnation")
+	if err := c.Git.Checkout(trunk); err != nil {
+		t.Fatal(err)
+	}
+	unlandedFeature(t, c, trunk)
+	recordPR(t, c, "feature", store.BranchPR{Number: 12, State: "OPEN"})
+	stubLookup(t, map[string]prAnswer{
+		"feature": {Recorded: &forgePR{Number: 12, State: "CLOSED", HeadRefName: "feature", HeadOID: oldHead}},
+	})
+	prompts := stubConfirm(t, true)
+
+	cleaned, _ := clean(t, c, trunk, true)
+
+	wantKept(t, c, cleaned)
+	if len(*prompts) != 0 {
+		t.Errorf("recreated branch was offered for deletion on its old PR's word: %q", *prompts)
+	}
+}
+
+// A deleted branch's PR record goes with it, so a branch later created under
+// the same name does not inherit a PR it never had.
+func TestCleanMergedBranches_DeletedBranchLosesItsPRRecord(t *testing.T) {
+	c, trunk := newBaseRepo(t)
+	unlandedFeature(t, c, trunk)
+	recordPR(t, c, "feature", store.BranchPR{Number: 7, State: "OPEN"})
+	recordPR(t, c, "elsewhere", store.BranchPR{Number: 8, State: "OPEN"})
+	stubLookup(t, map[string]prAnswer{
+		"feature": {Recorded: &forgePR{Number: 7, State: "MERGED", HeadRefName: "feature", HeadOID: tipOf(t, c, "feature")}},
+	})
+
+	cleaned, _ := clean(t, c, trunk, false)
+	wantCleaned(t, c, cleaned, "PR #7 merged")
+
+	info, err := c.Store.ReadPRInfo()
+	if err != nil {
+		t.Fatalf("read pr info: %v", err)
+	}
+	if info.Branches["feature"] != nil {
+		t.Errorf("deleted branch kept its PR record: %+v", info.Branches["feature"])
+	}
+	if info.Branches["elsewhere"] == nil {
+		t.Error("another branch's PR record was removed")
 	}
 }

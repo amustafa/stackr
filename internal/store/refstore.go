@@ -167,6 +167,39 @@ func (rs *RefStore) WritePRInfo(info *PRInfo) error {
 	return rs.writeFiles(map[string][]byte{"pr_info.json": data}, "update pr info")
 }
 
+// UpdatePRInfo applies a change to the latest pr_info.json and writes it
+// back, as one read-modify-write against the ref. apply reports whether it
+// changed anything; when it did not, nothing is written.
+//
+// Use this rather than ReadPRInfo followed later by WritePRInfo when time
+// passes in between: WritePRInfo replaces the whole file with the caller's
+// copy, so an entry another process added meanwhile would be lost. Here apply
+// runs again on the fresh file if the ref moved underneath the write, so it
+// must decide from the PRInfo it is handed, not from an earlier read.
+func (rs *RefStore) UpdatePRInfo(apply func(*PRInfo) bool) error {
+	const maxRetries = 3
+	var lastErr error
+	for range maxRetries {
+		rs.invalidateCache()
+		info, err := rs.ReadPRInfo()
+		if err != nil {
+			return err
+		}
+		if !apply(info) {
+			return nil
+		}
+		data, err := json.MarshalIndent(info, "", "  ")
+		if err != nil {
+			return &srerr.StoreError{Op: "marshal", Path: "pr_info.json", Err: err}
+		}
+		data = append(data, '\n')
+		if lastErr = rs.tryWriteFiles(map[string][]byte{"pr_info.json": data}, "update pr info"); lastErr == nil {
+			return nil
+		}
+	}
+	return lastErr
+}
+
 // ---------- Local-only data (stays on filesystem) ----------
 
 // ---------- Push Records (Local Data — never shared, see ADR-0014) ----------

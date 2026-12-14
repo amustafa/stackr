@@ -1,6 +1,9 @@
 package git
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 // CurrentBranch returns the name of the current branch (HEAD).
 func (r *Runner) CurrentBranch() (string, error) {
@@ -40,6 +43,31 @@ func (r *Runner) DeleteBranch(name string, force bool) error {
 // their own words.
 func (r *Runner) DeleteBranchQuiet(name string) error {
 	return r.RunGit("branch", "--quiet", "-D", name)
+}
+
+// DeleteBranchAt deletes a local branch only if it still points at oid, as
+// one atomic step, and reports whether it did. A false return with a nil
+// error means the branch has moved (or is gone) and was left alone.
+//
+// It is for callers that decided to delete on the strength of what the branch
+// held at a known commit: anything committed to it since — from another
+// worktree, say — was not part of that decision. Like `git branch -D`, it
+// refuses a branch that is checked out in any worktree.
+func (r *Runner) DeleteBranchAt(name, oid string) (bool, error) {
+	if wt, err := r.WorktreeForBranch(name); err != nil {
+		return false, err
+	} else if wt != "" {
+		return false, fmt.Errorf("branch %s is checked out in %s", name, wt)
+	}
+	if _, err := r.RunGitCapture("update-ref", "-d", "refs/heads/"+name, oid); err != nil {
+		if now, rerr := r.RevParse("refs/heads/" + name); rerr != nil || now != oid {
+			return false, nil
+		}
+		return false, err
+	}
+	// update-ref leaves the branch's config section behind; `branch -D` does not.
+	_, _ = r.RunGitCapture("config", "--remove-section", "branch."+name)
+	return true, nil
 }
 
 // RenameBranch renames a branch.

@@ -6,6 +6,7 @@ import (
 
 	"github.com/amustafa/stackr/internal/context"
 	"github.com/amustafa/stackr/internal/graph"
+	"github.com/amustafa/stackr/internal/store"
 	"github.com/amustafa/stackr/internal/ui"
 )
 
@@ -196,10 +197,12 @@ func cleanMergedBranches(c *context.Context, g *graph.Graph, trunk string, confi
 	forge := surveyForge(c, g, prInfo, confirm)
 
 	// The same answer keeps the cached PR state honest, so `sr log` stops
-	// showing a PR as open long after it merged.
-	if refreshPRStates(prInfo, forge) {
-		_ = c.Store.WritePRInfo(prInfo)
-	}
+	// showing a PR as open long after it merged. Applied to the file as it is
+	// now, not to the copy read before the survey: a submit in another
+	// worktree may have added to it while GitHub was being asked.
+	_ = c.Store.UpdatePRInfo(func(latest *store.PRInfo) bool {
+		return refreshPRStates(latest, forge)
+	})
 
 	// Closed-without-merging PRs are acted on only with the operator there
 	// to consent, whichever source reported them.
@@ -266,6 +269,15 @@ func cleanMergedBranches(c *context.Context, g *graph.Graph, trunk string, confi
 			continue
 		}
 
+		// The verdict below is about the branch as it stands at this commit,
+		// and so is the operator's consent. The deletion is tied to it: a
+		// commit landing on the branch afterwards, from another worktree,
+		// was never judged.
+		judgedTip, err := c.Git.RevParse(name)
+		if err != nil {
+			continue
+		}
+
 		// A merged PR proves its own commits landed, not the branch's: the
 		// claim only stands if the PR accounts for everything on the local
 		// branch. When it does not, the PR's word is set aside — for the
@@ -274,7 +286,7 @@ func cleanMergedBranches(c *context.Context, g *graph.Graph, trunk string, confi
 		forgeKnows := forge.knowsNotMerged(name)
 		beyond := ""
 		if pr := forge.merged[name]; pr != nil {
-			if beyond = workBeyondMergedPR(c, name, b, trunk, pr); beyond == "" {
+			if beyond = workBeyondPR(c, name, b, trunk, pr, "merged"); beyond == "" {
 				mergedPRs[name] = pr.Number
 			} else {
 				forgeKnows = false
@@ -297,7 +309,28 @@ func cleanMergedBranches(c *context.Context, g *graph.Graph, trunk string, confi
 			if closed == nil || forge.merged[name] != nil {
 				continue
 			}
+			// The offer cites the PR, so the PR must be about this work: a
+			// branch recreated under an old name, or grown since the PR
+			// closed, is not what that PR held.
+			if workBeyondPR(c, name, b, trunk, closed, "was closed") != "" {
+				continue
+			}
 			reason = fmt.Sprintf("PR #%d was closed without merging; its commits are NOT on %s", closed.Number, trunk)
+		}
+
+		// The fallback asked about open PRs only for branches with a finished
+		// one. This branch is about to be put up for deletion on other
+		// evidence, so ask now; unknown still counts as open.
+		forge.askOpen(name)
+		if open, unknown := forge.open[name], forge.openUnknown[name]; open != nil || unknown {
+			if !c.Quiet {
+				if open != nil {
+					fmt.Printf("Keeping %s: %s, but PR #%d for the branch is still open\n", name, reason, open.Number)
+				} else {
+					fmt.Printf("Keeping %s: %s, but GitHub did not say whether the branch has an open PR\n", name, reason)
+				}
+			}
+			continue
 		}
 
 		if confirm {
@@ -310,9 +343,7 @@ func cleanMergedBranches(c *context.Context, g *graph.Graph, trunk string, confi
 		// Children are about to be reparented onto this branch's tip, which
 		// becomes their base. Take the tip from git, not from the graph: a
 		// stale BranchRevision here would hand every child a wrong base.
-		if tip, err := c.Git.RevParse(name); err == nil {
-			b.BranchRevision = tip
-		}
+		b.BranchRevision = judgedTip
 
 		// A branch checked out anywhere can't be force-deleted — git refuses —
 		// and even where it could, the worktree would be left behind as a
@@ -363,9 +394,16 @@ func cleanMergedBranches(c *context.Context, g *graph.Graph, trunk string, confi
 			}
 		}
 
-		if err := c.Git.DeleteBranchQuiet(name); err != nil {
+		deleted, err := c.Git.DeleteBranchAt(name, judgedTip)
+		if err != nil {
 			if !c.Quiet {
 				fmt.Printf("Note: %s is merged but could not be deleted (%v); leaving it tracked\n", name, err)
+			}
+			continue
+		}
+		if !deleted {
+			if !c.Quiet {
+				fmt.Printf("Note: %s changed while sync was deciding (it was at %.7s); leaving it tracked — run `sr sync` again\n", name, judgedTip)
 			}
 			continue
 		}
@@ -403,6 +441,21 @@ func cleanMergedBranches(c *context.Context, g *graph.Graph, trunk string, confi
 		// remote (ADR-0014).
 		_ = c.Store.DeletePushRecordsForBranch(name)
 		cleaned = append(cleaned, cleanedBranch{Name: name, Reason: reason})
+	}
+
+	// Nor may it inherit the deleted branch's PR: that record would have the
+	// next sync ask GitHub about a PR the new branch never had.
+	if len(cleaned) > 0 {
+		_ = c.Store.UpdatePRInfo(func(latest *store.PRInfo) bool {
+			changed := false
+			for _, cb := range cleaned {
+				if _, ok := latest.Branches[cb.Name]; ok {
+					delete(latest.Branches, cb.Name)
+					changed = true
+				}
+			}
+			return changed
+		})
 	}
 	return cleaned
 }

@@ -156,3 +156,88 @@ func TestGitDirsAreAbsolute(t *testing.T) {
 		t.Errorf("GitCommonDir differs by cwd: %q vs %q", rootReal, subReal)
 	}
 }
+
+func mustGit(t *testing.T, r *Runner, args ...string) string {
+	t.Helper()
+	out, err := r.RunGitCapture(args...)
+	if err != nil {
+		t.Fatalf("git %v: %v", args, err)
+	}
+	return out
+}
+
+func commitNew(t *testing.T, r *Runner, name string) {
+	t.Helper()
+	writeFile(t, r, name, name)
+	mustGit(t, r, "add", name)
+	mustGit(t, r, "commit", "-m", "add "+name)
+}
+
+// git cherry skips merge commits, so a merge that carries a change of its own
+// would pass a per-commit comparison unseen. AllCommitsUpstream must not
+// vouch for a range holding a merge the upstream side lacks.
+func TestAllCommitsUpstream_MergeCommitWithItsOwnChange_IsNotCovered(t *testing.T) {
+	r, trunk := newRefsRepo(t)
+
+	// feature: two side-by-side commits joined by a merge that also adds a
+	// file found on neither side.
+	mustGit(t, r, "checkout", "-b", "left")
+	commitNew(t, r, "left.txt")
+	mustGit(t, r, "checkout", "-b", "right", trunk)
+	commitNew(t, r, "right.txt")
+	mustGit(t, r, "checkout", "-b", "feature", "left")
+	mustGit(t, r, "merge", "--no-ff", "--no-commit", "right")
+	writeFile(t, r, "only-local.txt", "added while merging")
+	mustGit(t, r, "add", "only-local.txt")
+	mustGit(t, r, "commit", "-m", "merge right, plus a file of its own")
+
+	// pr: the same two ordinary patches, linear, without that file.
+	mustGit(t, r, "checkout", "-b", "pr", trunk)
+	mustGit(t, r, "cherry-pick", "left", "right")
+
+	covered, err := r.AllCommitsUpstream("pr", "feature", trunk)
+	if err != nil {
+		t.Fatalf("AllCommitsUpstream: %v", err)
+	}
+	if covered {
+		t.Error("a branch whose merge commit adds a file was reported as fully covered")
+	}
+
+	// The linear case still passes: same patches, different SHAs.
+	mustGit(t, r, "checkout", "-b", "linear", trunk)
+	mustGit(t, r, "cherry-pick", "right", "left")
+	if covered, err := r.AllCommitsUpstream("pr", "linear", trunk); err != nil || !covered {
+		t.Errorf("linear re-application of the same patches: covered=%v err=%v, want covered", covered, err)
+	}
+}
+
+func TestDeleteBranchAt(t *testing.T) {
+	r, trunk := newRefsRepo(t)
+	mustGit(t, r, "checkout", "-b", "feature")
+	commitNew(t, r, "one.txt")
+	judged := mustGit(t, r, "rev-parse", "feature")
+
+	// Checked out: refused, as `git branch -D` would.
+	if deleted, err := r.DeleteBranchAt("feature", judged); err == nil || deleted {
+		t.Fatalf("deleted a checked-out branch: deleted=%v err=%v", deleted, err)
+	}
+
+	// Moved since it was judged: left alone, and not an error.
+	commitNew(t, r, "two.txt")
+	mustGit(t, r, "checkout", trunk)
+	if deleted, err := r.DeleteBranchAt("feature", judged); err != nil || deleted {
+		t.Fatalf("branch that moved: deleted=%v err=%v, want it left alone", deleted, err)
+	}
+	if exists, _ := r.BranchExists("feature"); !exists {
+		t.Fatal("branch that moved was deleted")
+	}
+
+	// Still where it was judged: deleted.
+	now := mustGit(t, r, "rev-parse", "feature")
+	if deleted, err := r.DeleteBranchAt("feature", now); err != nil || !deleted {
+		t.Fatalf("DeleteBranchAt at the current tip: deleted=%v err=%v", deleted, err)
+	}
+	if exists, _ := r.BranchExists("feature"); exists {
+		t.Error("branch still exists")
+	}
+}
