@@ -3,8 +3,16 @@
   "branches": {
     "main": {
       "branchRevision": "d1a667b6283e6a288f6b9663e8e0d9bcbbcfbd82",
-      "children": [],
+      "children": [
+        "sync-explicit-pr-lookup"
+      ],
       "isTrunk": true
+    },
+    "sync-explicit-pr-lookup": {
+      "parentBranchName": "main",
+      "parentBranchRevision": "d1a667b6283e6a288f6b9663e8e0d9bcbbcfbd82",
+      "branchRevision": "d1a667b6283e6a288f6b9663e8e0d9bcbbcfbd82",
+      "children": []
     }
   }
 }
