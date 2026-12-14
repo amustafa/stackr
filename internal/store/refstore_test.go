@@ -299,3 +299,60 @@ func TestPRInfoBranchForPR(t *testing.T) {
 		t.Fatalf("nil BranchForPR(42) = %q, want empty", got)
 	}
 }
+
+// A sync reads pr_info.json, spends seconds asking GitHub, then updates it. A
+// submit in another worktree can add an entry in between. The update must
+// land on the file as it is by then, not replace it with the earlier copy.
+func TestRefStoreUpdatePRInfo_KeepsConcurrentChanges(t *testing.T) {
+	a := tempRefStore(t)
+	if err := a.WritePRInfo(&PRInfo{Branches: map[string]*BranchPR{"old": {Number: 1, State: "OPEN"}}}); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if _, err := a.ReadPRInfo(); err != nil { // a now holds a cached copy
+		t.Fatalf("read: %v", err)
+	}
+
+	// Another process — its own store over the same repository — adds a PR.
+	b := NewRefStore(a.git, a.gitDir)
+	theirs, err := b.ReadPRInfo()
+	if err != nil {
+		t.Fatalf("read b: %v", err)
+	}
+	theirs.Branches["new"] = &BranchPR{Number: 2, State: "OPEN"}
+	if err := b.WritePRInfo(theirs); err != nil {
+		t.Fatalf("write b: %v", err)
+	}
+
+	calls := 0
+	err = a.UpdatePRInfo(func(info *PRInfo) bool {
+		calls++
+		info.Branches["old"].State = "MERGED"
+		return true
+	})
+	if err != nil {
+		t.Fatalf("UpdatePRInfo: %v", err)
+	}
+
+	got, err := NewRefStore(a.git, a.gitDir).ReadPRInfo()
+	if err != nil {
+		t.Fatalf("read back: %v", err)
+	}
+	if got.Branches["old"] == nil || got.Branches["old"].State != "MERGED" {
+		t.Errorf("old = %+v, want MERGED", got.Branches["old"])
+	}
+	if got.Branches["new"] == nil || got.Branches["new"].Number != 2 {
+		t.Errorf("the entry added meanwhile was lost: %+v", got.Branches)
+	}
+	if calls != 1 {
+		t.Errorf("apply ran %d times, want 1", calls)
+	}
+
+	// Nothing to change: nothing written.
+	before, _ := a.git.ReadRef(a.ref)
+	if err := a.UpdatePRInfo(func(*PRInfo) bool { return false }); err != nil {
+		t.Fatalf("no-op UpdatePRInfo: %v", err)
+	}
+	if after, _ := a.git.ReadRef(a.ref); after != before {
+		t.Error("a no-op update wrote a new metadata commit")
+	}
+}

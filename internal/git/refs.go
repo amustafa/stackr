@@ -99,6 +99,8 @@ func (r *Runner) ObjectExists(sha string) bool {
 //
 // An empty range returns false: a branch with no commits of its own has not
 // landed, it simply has nothing in it, and must not be cleaned up as merged.
+// So does a range holding a merge commit that upstream lacks: patch IDs
+// cannot vouch for a merge.
 func (r *Runner) AllCommitsUpstream(upstream, branch, base string) (bool, error) {
 	out, err := r.RunGitCapture("cherry", upstream, branch, base)
 	if err != nil {
@@ -113,6 +115,17 @@ func (r *Runner) AllCommitsUpstream(upstream, branch, base string) (bool, error)
 		if strings.HasPrefix(strings.TrimSpace(line), "+") {
 			return false, nil
 		}
+	}
+	// git cherry leaves merge commits out altogether, and a merge can carry
+	// changes of its own that neither parent has (a hand-resolved conflict, a
+	// file added while merging). A merge that upstream does not contain is
+	// therefore unaccounted for, whatever the ordinary commits say.
+	merges, err := r.RunGitCapture("rev-list", "--merges", "--max-count=1", branch, "--not", base, upstream)
+	if err != nil {
+		return false, err
+	}
+	if merges != "" {
+		return false, nil
 	}
 	return true, nil
 }
