@@ -10,6 +10,7 @@ import (
 	"github.com/amustafa/stackr/internal/context"
 	"github.com/amustafa/stackr/internal/graph"
 	"github.com/amustafa/stackr/internal/store"
+	"github.com/amustafa/stackr/internal/ui"
 )
 
 // recordPR writes a pr_info.json entry for a branch.
@@ -38,7 +39,7 @@ func clean(t *testing.T, c *context.Context, trunk string, confirm bool) ([]clea
 	}
 	lastCleanGraph = g
 	var cleaned []cleanedBranch
-	out := captureStdout(t, func() { cleaned = cleanMergedBranches(c, g, trunk, confirm) })
+	out := captureStdout(t, func() { cleaned, _ = cleanMergedBranches(c, g, trunk, confirm) })
 	return cleaned, out
 }
 
@@ -697,5 +698,93 @@ func TestDropPRRecords_OnlyDropsTheRecordTheDeletedBranchHad(t *testing.T) {
 	}
 	if dropPRRecords(latest, cleaned) {
 		t.Error("a second pass reported a change with nothing left to drop")
+	}
+}
+
+// twoMergedBranches builds "alpha" and "beta", each holding one unlanded
+// commit and each with a merged PR that ends on its tip.
+func twoMergedBranches(t *testing.T, c *context.Context, trunk string) {
+	t.Helper()
+	answers := map[string]prAnswer{}
+	for i, name := range []string{"alpha", "beta"} {
+		if err := Create(c, CreateOpts{Name: name}); err != nil {
+			t.Fatalf("create %s: %v", name, err)
+		}
+		commitFile(t, c, name+".txt", name, "feat: "+name)
+		syncTip(t, c, name)
+		answers[name] = prAnswer{ByName: []forgePR{{Number: 7 + i, State: "MERGED", HeadRefName: name, HeadOID: tipOf(t, c, name)}}}
+		if err := c.Git.Checkout(trunk); err != nil {
+			t.Fatalf("checkout trunk: %v", err)
+		}
+	}
+	stubLookup(t, answers)
+}
+
+// answerDeletes answers sync's deletion prompts in order.
+func answerDeletes(t *testing.T, answers ...func() (bool, error)) *int {
+	t.Helper()
+	asked := 0
+	orig := confirmDelete
+	confirmDelete = func(string) (bool, error) {
+		if asked >= len(answers) {
+			t.Fatalf("prompted %d times, expected at most %d", asked+1, len(answers))
+		}
+		asked++
+		return answers[asked-1]()
+	}
+	t.Cleanup(func() { confirmDelete = orig })
+	return &asked
+}
+
+func yes() (bool, error)   { return true, nil }
+func no() (bool, error)    { return false, nil }
+func ctrlC() (bool, error) { return false, ui.ErrInterrupted }
+
+// Ctrl-C is not "no to this one": it stops the cleanup, and that includes the
+// branches already answered "yes" to. Nothing may have been deleted.
+func TestCleanMergedBranches_CtrlCAtPrompt_CancelsWithNothingDeleted(t *testing.T) {
+	c, trunk := newBaseRepo(t)
+	twoMergedBranches(t, c, trunk)
+	asked := answerDeletes(t, yes, ctrlC)
+
+	g, _ := c.Store.ReadGraph()
+	cleaned, err := cleanMergedBranches(c, g, trunk, true)
+
+	if !errors.Is(err, ErrSyncCancelled) {
+		t.Fatalf("err = %v, want ErrSyncCancelled", err)
+	}
+	if len(cleaned) != 0 {
+		t.Errorf("cleaned = %v, want nothing", cleaned)
+	}
+	if *asked != 2 {
+		t.Errorf("prompted %d times, want 2", *asked)
+	}
+	for _, name := range []string{"alpha", "beta"} {
+		if exists, _ := c.Git.BranchExists(name); !exists {
+			t.Errorf("%s was deleted although the cleanup was cancelled", name)
+		}
+		if !g.Has(name) {
+			t.Errorf("%s was dropped from the graph although the cleanup was cancelled", name)
+		}
+	}
+}
+
+// Declining one branch still moves on to the next.
+func TestCleanMergedBranches_NoAtPrompt_DeclinesThatBranchOnly(t *testing.T) {
+	c, trunk := newBaseRepo(t)
+	twoMergedBranches(t, c, trunk)
+	answerDeletes(t, no, yes)
+
+	g, _ := c.Store.ReadGraph()
+	cleaned, err := cleanMergedBranches(c, g, trunk, true)
+
+	if err != nil {
+		t.Fatalf("cleanMergedBranches: %v", err)
+	}
+	if len(cleaned) != 1 || cleaned[0].Name != "beta" {
+		t.Fatalf("cleaned = %v, want [beta]", cleaned)
+	}
+	if exists, _ := c.Git.BranchExists("alpha"); !exists {
+		t.Error("alpha was deleted although it was declined")
 	}
 }
