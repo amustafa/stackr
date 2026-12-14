@@ -324,6 +324,13 @@
       "url": "https://github.com/amustafa/stackr/pull/57",
       "baseBranch": "main"
     },
+    "sync-explicit-pr-lookup": {
+      "number": 67,
+      "title": "fix(sync): ask GitHub about exactly the tracked branches, with no row cap",
+      "state": "OPEN",
+      "url": "https://github.com/amustafa/stackr/pull/67",
+      "baseBranch": "main"
+    },
     "sync-readable-output": {
       "number": 55,
       "title": "feat(sync): make the output a report, not a git transcript",
