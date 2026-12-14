@@ -8,11 +8,19 @@
       ],
       "isTrunk": true
     },
+    "sync-ctrl-c-cancels": {
+      "parentBranchName": "sync-explicit-pr-lookup",
+      "parentBranchRevision": "8a4cc84fb2c7a8323752a4d64058b6b653fbf902",
+      "branchRevision": "8a4cc84fb2c7a8323752a4d64058b6b653fbf902",
+      "children": []
+    },
     "sync-explicit-pr-lookup": {
       "parentBranchName": "main",
       "parentBranchRevision": "d1a667b6283e6a288f6b9663e8e0d9bcbbcfbd82",
       "branchRevision": "8a4cc84fb2c7a8323752a4d64058b6b653fbf902",
-      "children": []
+      "children": [
+        "sync-ctrl-c-cancels"
+      ]
     }
   }
 }
