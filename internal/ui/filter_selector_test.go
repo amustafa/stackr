@@ -156,3 +156,62 @@ func TestFilterModel_LongListStaysWithinTheTerminal(t *testing.T) {
 		t.Fatalf("top = %d after narrowing, want 0", m.top)
 	}
 }
+
+// A terminal too short for the roomy layout gives up blank lines, markers,
+// help and title — in that order — before it lets the input or the selected
+// row scroll off.
+func TestFilterModel_VeryShortTerminalKeepsInputAndSelectedRow(t *testing.T) {
+	for height := 2; height <= 8; height++ {
+		m := newFilterModel("Switch to branch:", filterItems(40), "")
+		next, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: height})
+		m = next.(filterModel)
+		for i := 0; i < 5; i++ {
+			m = filterPress(m, keyDown)
+			view := m.View()
+			if lines := strings.Count(view, "\n") + 1; lines > height {
+				t.Fatalf("height %d after %d downs: view is %d lines:\n%s", height, i+1, lines, view)
+			}
+			if !strings.Contains(view, m.input.View()) {
+				t.Fatalf("height %d: the filter input is not in the view:\n%s", height, view)
+			}
+			if want := "> " + m.filtered[m.cursor].Label; !strings.Contains(view, want) {
+				t.Fatalf("height %d: selected row %q is not in the view:\n%s", height, want, view)
+			}
+		}
+	}
+}
+
+// Rows are counted in terminal lines, so one item must draw as one line
+// whatever its detail holds. The hidden part is still searched.
+func TestFilterModel_MultiLineOrOverlongDetailStaysOnOneLine(t *testing.T) {
+	items := []FilterItem{
+		{Value: "a", Label: "alpha", Detail: "first line\nsecond line\nthird line"},
+		{Value: "b", Label: "beta", Detail: strings.Repeat("wide ", 40)},
+	}
+	m := newFilterModel("t", items, "")
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 40, Height: 12})
+	m = next.(filterModel)
+
+	view := m.View()
+	if strings.Contains(view, "second line") {
+		t.Errorf("a later line of the detail was drawn:\n%s", view)
+	}
+	if !strings.Contains(view, "first line") {
+		t.Errorf("the detail's first line is missing:\n%s", view)
+	}
+	// title, input, blank, two rows, blank, help
+	if lines := strings.Count(view, "\n") + 1; lines != 7 {
+		t.Errorf("view is %d lines, want 7 (one per item):\n%s", lines, view)
+	}
+	for _, it := range items {
+		label, detail := m.fit(it)
+		if n := filterIndent + len([]rune(label)) + 2 + len([]rune(detail)); n > 40 {
+			t.Errorf("row for %s is %d columns wide in a 40-column terminal", it.Label, n)
+		}
+	}
+
+	m = filterPress(m, typed("third"))
+	if len(m.filtered) != 1 || m.filtered[0].Value != "a" {
+		t.Errorf("filtering by text on a hidden detail line found %v, want alpha", m.filtered)
+	}
+}

@@ -19,9 +19,11 @@ var checkoutCmd = &cobra.Command{
 With no argument, pick from the tracked branches: type to filter the list by
 name or description (space-separated terms must all match, in any order).
 
-With an argument that is not a branch name, the picker opens already filtered
-by it — "sr co sync" lists every tracked branch matching "sync". An exact
-branch name is always switched to directly.`,
+An exact branch name is always switched to directly. An argument that is not
+a branch name is treated as a filter when it matches at least one tracked
+branch: the picker opens already filtered by it, so "sr co sync" lists every
+tracked branch matching "sync". An argument that matches nothing, or any
+non-branch argument in a non-interactive run, fails as an unknown branch.`,
 	Args: cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if err := ctx.RequireInit(); err != nil {
@@ -52,7 +54,11 @@ branch name is always switched to directly.`,
 			// partial match by itself, and with nothing to offer the checkout
 			// below fails as it would for any unknown name.
 			if exists, _ := ctx.Git.BranchExists(target); !exists && ctx.Interactive {
-				if items, err := checkoutItems(); err == nil && anyMatch(items, target) {
+				items, err := checkoutItems()
+				if err != nil {
+					return err
+				}
+				if anyMatch(items, target) {
 					selected, err := ui.FilterSelectFrom("Switch to branch:", items, target)
 					if err != nil {
 						return err

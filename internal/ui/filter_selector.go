@@ -31,12 +31,43 @@ func (it FilterItem) Matches(q string) bool {
 }
 
 // filterRowsDefault is how many rows are listed before the terminal's height
-// is known, and filterChrome the lines the view spends on everything else:
-// title, input, blank, the "more" line above and below, blank, help.
+// is known, and filterChrome the lines the roomy layout spends on everything
+// else: title, input, blank, the "more" line above and below, blank, help.
 const (
 	filterRowsDefault = 12
 	filterChrome      = 7
 )
+
+// filterLayout is how the view spends the terminal's height.
+type filterLayout struct {
+	rows int // items listed at once
+	// roomy adds the blank lines and the "n more" markers. A terminal too
+	// short for them drops them first, then the help line, then the title:
+	// the input and the selected row are what must stay on screen.
+	roomy, help, title bool
+}
+
+func (m filterModel) layout() filterLayout {
+	switch h := m.height; {
+	case h <= 0:
+		return filterLayout{rows: filterRowsDefault, roomy: true, help: true, title: true}
+	case h > filterChrome:
+		return filterLayout{rows: h - filterChrome, roomy: true, help: true, title: true}
+	default:
+		l := filterLayout{title: h >= 3, help: h >= 4}
+		l.rows = h - 1 // the input
+		if l.title {
+			l.rows--
+		}
+		if l.help {
+			l.rows--
+		}
+		if l.rows < 1 {
+			l.rows = 1
+		}
+		return l
+	}
+}
 
 type filterModel struct {
 	title    string
@@ -48,20 +79,13 @@ type filterModel struct {
 	// most rows() rows so the filter input never scrolls off a short terminal.
 	top      int
 	height   int
+	width    int
 	selected string
 	done     bool
 }
 
 // rows is how many items fit on screen at once.
-func (m filterModel) rows() int {
-	if m.height <= 0 {
-		return filterRowsDefault
-	}
-	if n := m.height - filterChrome; n > 1 {
-		return n
-	}
-	return 1
-}
+func (m filterModel) rows() int { return m.layout().rows }
 
 // scroll moves the window so the cursor is inside it.
 func (m *filterModel) scroll() {
@@ -102,7 +126,7 @@ func (m *filterModel) refilter() {
 func (m filterModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		m.height = msg.Height
+		m.height, m.width = msg.Height, msg.Width
 		m.scroll()
 		return m, nil
 	case tea.KeyMsg:
@@ -129,55 +153,100 @@ func (m filterModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.scroll()
 			return m, nil
 		}
-		before := m.input.Value()
-		var cmd tea.Cmd
-		m.input, cmd = m.input.Update(msg)
-		if m.input.Value() != before {
-			// A new query is a new list: start again from its first match.
-			m.cursor, m.top = 0, 0
-			m.refilter()
-		}
-		return m, cmd
 	}
+	// Everything else goes to the input — keys, and also a paste, which
+	// arrives as a message of its own. Whatever changed the query, a new
+	// query is a new list: start again from its first match.
+	before := m.input.Value()
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
+	if m.input.Value() != before {
+		m.cursor, m.top = 0, 0
+		m.refilter()
+	}
 	return m, cmd
 }
 
 func (m filterModel) View() string {
-	var b strings.Builder
-	b.WriteString(titleStyle.Render(m.title))
-	b.WriteString("\n")
-	b.WriteString(m.input.View())
-	b.WriteString("\n\n")
-	if len(m.filtered) == 0 {
-		b.WriteString(dimStyle.Render("  (no matches)") + "\n")
+	l := m.layout()
+	var lines []string
+	if l.title {
+		lines = append(lines, titleStyle.Render(m.title))
 	}
-	end := m.top + m.rows()
+	lines = append(lines, m.input.View())
+	if l.roomy {
+		lines = append(lines, "")
+	}
+	if len(m.filtered) == 0 {
+		lines = append(lines, dimStyle.Render("  (no matches)"))
+	}
+	end := m.top + l.rows
 	if end > len(m.filtered) {
 		end = len(m.filtered)
 	}
-	if m.top > 0 {
-		b.WriteString(dimStyle.Render(fmt.Sprintf("    ↑ %d more", m.top)) + "\n")
+	if l.roomy && m.top > 0 {
+		lines = append(lines, dimStyle.Render(fmt.Sprintf("    ↑ %d more", m.top)))
 	}
 	for i := m.top; i < end; i++ {
 		it := m.filtered[i]
-		line := "    " + it.Label
+		label, detail := m.fit(it)
+		line := normalStyle.Render("    " + label)
 		if i == m.cursor {
-			line = selectedStyle.Render("  > " + it.Label)
-		} else {
-			line = normalStyle.Render(line)
+			line = selectedStyle.Render("  > " + label)
 		}
-		if it.Detail != "" {
-			line += "  " + dimStyle.Render(it.Detail)
+		if detail != "" {
+			line += "  " + dimStyle.Render(detail)
 		}
-		b.WriteString(line + "\n")
+		lines = append(lines, line)
 	}
-	if rest := len(m.filtered) - end; rest > 0 {
-		b.WriteString(dimStyle.Render(fmt.Sprintf("    ↓ %d more", rest)) + "\n")
+	if rest := len(m.filtered) - end; l.roomy && rest > 0 {
+		lines = append(lines, dimStyle.Render(fmt.Sprintf("    ↓ %d more", rest)))
 	}
-	b.WriteString(dimStyle.Render("\n  type to filter • ↑/↓ move • enter select • esc cancel"))
-	return b.String()
+	if l.help {
+		if l.roomy {
+			lines = append(lines, "")
+		}
+		lines = append(lines, dimStyle.Render("  type to filter • ↑/↓ move • enter select • esc cancel"))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// filterIndent is the width of the marker column before each label.
+const filterIndent = 4
+
+// fit returns the item's label and detail as they are drawn: each row is one
+// line of the terminal, which is what the window of rows is counted in. Only
+// the first line of a detail is shown — the rest is still searched — and the
+// row is cut to the terminal's width so it cannot wrap onto a second line.
+func (m filterModel) fit(it FilterItem) (label, detail string) {
+	label = it.Label
+	detail, more, _ := strings.Cut(strings.TrimSpace(it.Detail), "\n")
+	detail = strings.TrimSpace(detail)
+	if more != "" {
+		detail += " …"
+	}
+	if m.width <= 0 {
+		return label, detail
+	}
+	room := m.width - filterIndent
+	label = cutTo(label, room)
+	room -= len([]rune(label)) + 2 // the gap before the detail
+	if room < 2 {
+		return label, ""
+	}
+	return label, cutTo(detail, room)
+}
+
+// cutTo shortens s to at most n characters, marking a cut with "…".
+func cutTo(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	if n <= 1 {
+		return string(r[:max(n, 0)])
+	}
+	return string(r[:n-1]) + "…"
 }
 
 func newFilterModel(title string, items []FilterItem, query string) filterModel {
