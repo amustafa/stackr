@@ -1,0 +1,25 @@
+README.md
+  s_a87ea24bf2ee9d::t_9bd752f75fd5c0 199
+internal/ui/filter_selector.go
+  s_a87ea24bf2ee9d::t_9bd752f75fd5c0 34-35,41-71,82,88,129,157-160,163-166,171-179,181,183,187-188,192-193,195-198,200-207,209-244,246-247,249
+cmd/checkout.go
+  s_a87ea24bf2ee9d::t_9bd752f75fd5c0 22-26,57-61
+internal/ui/filter_selector_test.go
+  s_a87ea24bf2ee9d::t_ba3b7f9c4d1f24 159-217
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "dec563003a4e10ba527c3b6558de851e45f860b2",
+  "prompts": {},
+  "sessions": {
+    "s_a87ea24bf2ee9d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "70ee1867-476f-4fbb-9104-6a3f7abca91a",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Adam Mustafa <amustafa@hiddenroad.com>"
+    }
+  }
+}
