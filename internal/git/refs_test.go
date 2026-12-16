@@ -370,6 +370,9 @@ func TestCheckoutKnows(t *testing.T) {
 	mustGit(t, r, "update-ref", "refs/remotes/origin/topic", sha)
 	mustGit(t, r, "update-ref", "refs/remotes/origin/release", sha)
 	mustGit(t, r, "tag", "origin/release", trunk)
+	// Whatever the developer's own git config says.
+	mustGit(t, r, "config", "checkout.guess", "true")
+	mustGit(t, r, "config", "checkout.defaultRemote", "")
 
 	for name, want := range map[string]bool{
 		trunk:            true,
@@ -392,6 +395,18 @@ func TestCheckoutKnows(t *testing.T) {
 		if got := r.CheckoutKnows(name); got != want {
 			t.Errorf("CheckoutKnows(%q) = %v, want %v", name, got, want)
 		}
+	}
+
+	// The same branch on a second remote: git refuses to guess between them
+	// unless checkout.defaultRemote names one.
+	mustGit(t, r, "remote", "add", "fork", t.TempDir())
+	mustGit(t, r, "update-ref", "refs/remotes/fork/topic", sha)
+	if r.CheckoutKnows("topic") {
+		t.Error("CheckoutKnows(topic) with the branch on two remotes: git cannot pick one")
+	}
+	mustGit(t, r, "config", "checkout.defaultRemote", "fork")
+	if !r.CheckoutKnows("topic") {
+		t.Error("CheckoutKnows(topic) with checkout.defaultRemote=fork: git picks fork's")
 	}
 
 	mustGit(t, r, "config", "checkout.guess", "false")

@@ -45,8 +45,21 @@ func (r *Runner) CheckoutKnows(name string) bool {
 	if err != nil {
 		return false
 	}
+	// Git only guesses when the choice is unambiguous: one remote has the
+	// branch, or checkout.defaultRemote picks among several.
+	var have []string
 	for _, remote := range strings.Fields(remotes) {
 		if r.refExists("refs/remotes/" + remote + "/" + name) {
+			have = append(have, remote)
+		}
+	}
+	if len(have) <= 1 {
+		return len(have) == 1
+	}
+	preferred, _, _ := r.RunGitCaptureAll("config", "--get", "checkout.defaultRemote")
+	preferred = strings.TrimSpace(preferred)
+	for _, remote := range have {
+		if remote == preferred {
 			return true
 		}
 	}
