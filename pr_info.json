@@ -194,13 +194,6 @@
       "baseBranch": "main",
       "stackNumber": 27
     },
-    "co-filter": {
-      "number": 70,
-      "title": "feat(checkout): type to filter the branch picker, and take a filter as the argument",
-      "state": "MERGED",
-      "url": "https://github.com/amustafa/stackr/pull/70",
-      "baseBranch": "main"
-    },
     "fix-fold-keep": {
       "number": 63,
       "title": "fix(fold): carry commits over instead of squashing, and make --keep work",
