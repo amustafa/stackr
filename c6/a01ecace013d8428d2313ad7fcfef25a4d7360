@@ -1,0 +1,22 @@
+internal/git/refs.go
+  s_a87ea24bf2ee9d::t_02db7557bfce24 48-50,53-62
+internal/git/refs_test.go
+  s_a87ea24bf2ee9d::t_02db7557bfce24 373-375,400-410
+  s_a87ea24bf2ee9d::t_2f6c6690a1bee1 411
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c6a01ecace013d8428d2313ad7fcfef25a4d7360",
+  "prompts": {},
+  "sessions": {
+    "s_a87ea24bf2ee9d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "70ee1867-476f-4fbb-9104-6a3f7abca91a",
+        "model": "claude-fable-5-2"
+      },
+      "human_author": "Adam Mustafa <amustafa@hiddenroad.com>"
+    }
+  }
+}
