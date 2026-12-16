@@ -13,6 +13,64 @@ func (r *Runner) RevParse(rev string) (string, error) {
 	return r.RunGitCapture("rev-parse", rev)
 }
 
+// CheckoutKnows reports whether "git checkout name" has something to switch
+// to by that name: a ref — a branch, a tag, a remote-tracking branch, or a
+// name that resolves to one such as HEAD or @{-1} — or a branch on a remote
+// that checkout would create a local branch for. It is false for a name git
+// cannot place, and also for a commit hash or an expression like HEAD~2,
+// which name commits rather than refs.
+func (r *Runner) CheckoutKnows(name string) bool {
+	if name == "" {
+		return false
+	}
+	out, _, err := r.RunGitCaptureAll("rev-parse", "--verify", "--quiet", "--symbolic-full-name", name)
+	if err == nil && strings.TrimSpace(out) != "" {
+		return true
+	}
+	// A name shared by two refs (a tag and a remote branch both called
+	// origin/release) resolves with no symbolic name at all, so ask for each
+	// place a ref of that name could be.
+	for _, ns := range []string{"refs/heads/", "refs/tags/", "refs/remotes/"} {
+		if r.refExists(ns + name) {
+			return true
+		}
+	}
+	// With no ref of its own, checkout guesses: a branch of that name on a
+	// remote becomes a new local branch tracking it, unless checkout.guess
+	// turns the guessing off.
+	if guess, _, _ := r.RunGitCaptureAll("config", "--type=bool", "--get", "checkout.guess"); strings.TrimSpace(guess) == "false" {
+		return false
+	}
+	remotes, _, err := r.RunGitCaptureAll("remote")
+	if err != nil {
+		return false
+	}
+	// Git only guesses when the choice is unambiguous: one remote has the
+	// branch, or checkout.defaultRemote picks among several.
+	var have []string
+	for _, remote := range strings.Fields(remotes) {
+		if r.refExists("refs/remotes/" + remote + "/" + name) {
+			have = append(have, remote)
+		}
+	}
+	if len(have) <= 1 {
+		return len(have) == 1
+	}
+	preferred, _, _ := r.RunGitCaptureAll("config", "--get", "checkout.defaultRemote")
+	preferred = strings.TrimSpace(preferred)
+	for _, remote := range have {
+		if remote == preferred {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *Runner) refExists(ref string) bool {
+	_, _, err := r.RunGitCaptureAll("show-ref", "--verify", "--quiet", ref)
+	return err == nil
+}
+
 // RevParseShort resolves a revision to a short SHA.
 func (r *Runner) RevParseShort(rev string) (string, error) {
 	return r.RunGitCapture("rev-parse", "--short", rev)

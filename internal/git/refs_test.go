@@ -355,3 +355,65 @@ func TestDeleteBranchAt_RefusesBranchARebaseAboveWillUpdate(t *testing.T) {
 		t.Fatalf("after the rebase ended: deleted=%v err=%v, want it deleted", deleted, err)
 	}
 }
+
+func TestCheckoutKnows(t *testing.T) {
+	r, trunk := newRefsRepo(t)
+	commitNew(t, r, "one.txt")
+	mustGit(t, r, "tag", "v1")
+	mustGit(t, r, "checkout", "-b", "feature")
+	commitNew(t, r, "two.txt")
+	sha := mustGit(t, r, "rev-parse", "HEAD")
+
+	// A remote with a branch that has no local counterpart, and a tag that
+	// shares its name with a remote-tracking branch.
+	mustGit(t, r, "remote", "add", "origin", t.TempDir())
+	mustGit(t, r, "update-ref", "refs/remotes/origin/topic", sha)
+	mustGit(t, r, "update-ref", "refs/remotes/origin/release", sha)
+	mustGit(t, r, "tag", "origin/release", trunk)
+	// Whatever the developer's own git config says.
+	mustGit(t, r, "config", "checkout.guess", "true")
+	mustGit(t, r, "config", "checkout.defaultRemote", "")
+
+	for name, want := range map[string]bool{
+		trunk:            true,
+		"feature":        true,
+		"v1":             true,
+		"HEAD":           true,
+		"@{-1}":          true,
+		"origin/topic":   true,
+		"origin/release": true, // ambiguous between the tag and the remote branch
+		"topic":          true, // checkout would create it from origin/topic
+		// Not something checkout knows by name: a filter word, a commit, an
+		// expression on a commit.
+		"feat":   false,
+		"top":    false,
+		"":       false,
+		sha:      false,
+		sha[:7]:  false,
+		"HEAD~1": false,
+	} {
+		if got := r.CheckoutKnows(name); got != want {
+			t.Errorf("CheckoutKnows(%q) = %v, want %v", name, got, want)
+		}
+	}
+
+	// The same branch on a second remote: git refuses to guess between them
+	// unless checkout.defaultRemote names one.
+	mustGit(t, r, "remote", "add", "fork", t.TempDir())
+	mustGit(t, r, "update-ref", "refs/remotes/fork/topic", sha)
+	if r.CheckoutKnows("topic") {
+		t.Error("CheckoutKnows(topic) with the branch on two remotes: git cannot pick one")
+	}
+	mustGit(t, r, "config", "checkout.defaultRemote", "fork")
+	if !r.CheckoutKnows("topic") {
+		t.Error("CheckoutKnows(topic) with checkout.defaultRemote=fork: git picks fork's")
+	}
+
+	mustGit(t, r, "config", "checkout.guess", "false")
+	if r.CheckoutKnows("topic") {
+		t.Error("CheckoutKnows(topic) with checkout.guess=false: git will not guess the remote branch")
+	}
+	if !r.CheckoutKnows("origin/topic") {
+		t.Error("CheckoutKnows(origin/topic) with checkout.guess=false: the remote branch is still a ref")
+	}
+}
