@@ -127,6 +127,13 @@ func (m filterModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.height, m.width = msg.Height, msg.Width
+		// Give the input a viewport, so a query wider than the terminal
+		// scrolls to keep the cursor in sight instead of running off the
+		// edge. Room is kept for the prompt and the cursor itself.
+		if w := msg.Width - len([]rune(m.input.Prompt)) - 1; w > 0 {
+			m.input.Width = w
+			m.input.SetCursor(m.input.Position())
+		}
 		m.scroll()
 		return m, nil
 	case tea.KeyMsg:

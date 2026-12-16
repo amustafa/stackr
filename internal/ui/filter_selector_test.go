@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 )
 
 func TestFilterItemMatches(t *testing.T) {
@@ -213,5 +214,26 @@ func TestFilterModel_MultiLineOrOverlongDetailStaysOnOneLine(t *testing.T) {
 	m = filterPress(m, typed("third"))
 	if len(m.filtered) != 1 || m.filtered[0].Value != "a" {
 		t.Errorf("filtering by text on a hidden detail line found %v, want alpha", m.filtered)
+	}
+}
+
+// A query wider than the terminal scrolls inside the input rather than
+// running off the right edge with the cursor.
+func TestFilterModel_QueryWiderThanTheTerminalStaysInView(t *testing.T) {
+	const width = 20
+	query := strings.Repeat("abcdefghij", 4) // 40 characters
+	m := newFilterModel("t", []FilterItem{{Value: "x", Label: query}, {Value: "y", Label: "other"}}, query)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: width, Height: 12})
+	m = next.(filterModel)
+
+	shown := ansi.Strip(m.input.View())
+	if n := len([]rune(shown)); n > width {
+		t.Fatalf("input is %d columns wide in a %d-column terminal: %q", n, width, shown)
+	}
+	if !strings.Contains(shown, "hij") || strings.Contains(shown, "abcdefghijabcdefghijabc") {
+		t.Errorf("input does not show the end of the query, where the cursor is: %q", shown)
+	}
+	if len(m.filtered) != 1 || m.filtered[0].Value != "x" {
+		t.Errorf("filtered = %v, want the whole query still matched", m.filtered)
 	}
 }
