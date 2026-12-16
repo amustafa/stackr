@@ -356,7 +356,7 @@ func TestDeleteBranchAt_RefusesBranchARebaseAboveWillUpdate(t *testing.T) {
 	}
 }
 
-func TestRefName(t *testing.T) {
+func TestCheckoutKnows(t *testing.T) {
 	r, trunk := newRefsRepo(t)
 	commitNew(t, r, "one.txt")
 	mustGit(t, r, "tag", "v1")
@@ -364,20 +364,41 @@ func TestRefName(t *testing.T) {
 	commitNew(t, r, "two.txt")
 	sha := mustGit(t, r, "rev-parse", "HEAD")
 
-	for rev, want := range map[string]string{
-		trunk:     "refs/heads/" + trunk,
-		"feature": "refs/heads/feature",
-		"v1":      "refs/tags/v1",
-		"HEAD":    "refs/heads/feature",
-		"@{-1}":   "refs/heads/" + trunk,
-		// Not refs: a filter word, a commit, an expression on a commit.
-		"feat":   "",
-		sha:      "",
-		sha[:7]:  "",
-		"HEAD~1": "",
+	// A remote with a branch that has no local counterpart, and a tag that
+	// shares its name with a remote-tracking branch.
+	mustGit(t, r, "remote", "add", "origin", t.TempDir())
+	mustGit(t, r, "update-ref", "refs/remotes/origin/topic", sha)
+	mustGit(t, r, "update-ref", "refs/remotes/origin/release", sha)
+	mustGit(t, r, "tag", "origin/release", trunk)
+
+	for name, want := range map[string]bool{
+		trunk:            true,
+		"feature":        true,
+		"v1":             true,
+		"HEAD":           true,
+		"@{-1}":          true,
+		"origin/topic":   true,
+		"origin/release": true, // ambiguous between the tag and the remote branch
+		"topic":          true, // checkout would create it from origin/topic
+		// Not something checkout knows by name: a filter word, a commit, an
+		// expression on a commit.
+		"feat":   false,
+		"top":    false,
+		"":       false,
+		sha:      false,
+		sha[:7]:  false,
+		"HEAD~1": false,
 	} {
-		if got := r.RefName(rev); got != want {
-			t.Errorf("RefName(%q) = %q, want %q", rev, got, want)
+		if got := r.CheckoutKnows(name); got != want {
+			t.Errorf("CheckoutKnows(%q) = %v, want %v", name, got, want)
 		}
+	}
+
+	mustGit(t, r, "config", "checkout.guess", "false")
+	if r.CheckoutKnows("topic") {
+		t.Error("CheckoutKnows(topic) with checkout.guess=false: git will not guess the remote branch")
+	}
+	if !r.CheckoutKnows("origin/topic") {
+		t.Error("CheckoutKnows(origin/topic) with checkout.guess=false: the remote branch is still a ref")
 	}
 }

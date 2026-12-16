@@ -117,16 +117,14 @@ func checkoutItems() ([]ui.FilterItem, error) {
 }
 
 // namesARef reports whether git can check target out as it stands: a branch,
-// a tag, a remote branch, or "-" for the previous branch. Such an argument is
+// a tag, a remote branch (or a branch git would create from one), or "-" for
+// the previous branch. Such an argument is
 // never read as a filter, whatever tracked branches it also happens to match.
 func namesARef(target string) bool {
 	if target == "-" {
 		return true
 	}
-	if exists, _ := ctx.Git.BranchExists(target); exists {
-		return true
-	}
-	return ctx.Git.RefName(target) != ""
+	return ctx.Git.CheckoutKnows(target)
 }
 
 func anyMatch(items []ui.FilterItem, query string) bool {
