@@ -7,6 +7,7 @@ import (
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // FilterItem is one selectable row: Value is returned on select, Label is the
@@ -240,25 +241,15 @@ func (m filterModel) fit(it FilterItem) (label, detail string) {
 	if m.width <= 0 {
 		return label, detail
 	}
+	// Widths are terminal columns, not characters: a wide character (CJK,
+	// say) takes two, and a row budgeted in characters would overrun.
 	room := m.width - filterIndent
-	label = cutTo(label, room)
-	room -= len([]rune(label)) + 2 // the gap before the detail
+	label = ansi.Truncate(label, room, "…")
+	room -= ansi.StringWidth(label) + 2 // the gap before the detail
 	if room < 2 {
 		return label, ""
 	}
-	return label, cutTo(detail, room)
-}
-
-// cutTo shortens s to at most n characters, marking a cut with "…".
-func cutTo(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	if n <= 1 {
-		return string(r[:max(n, 0)])
-	}
-	return string(r[:n-1]) + "…"
+	return label, ansi.Truncate(detail, room, "…")
 }
 
 func newFilterModel(title string, items []FilterItem, query string) filterModel {

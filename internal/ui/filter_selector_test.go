@@ -270,3 +270,30 @@ func TestFilterModel_ShrinkingTheTerminalKeepsTheCursorInView(t *testing.T) {
 		t.Errorf("widened input does not show the whole query: %q", shown)
 	}
 }
+
+// Rows are budgeted in terminal columns: a wide character takes two, and a row
+// counted in characters would overrun the terminal and be clipped unmarked.
+func TestFilterModel_WideCharactersAreCutToTheTerminalWidth(t *testing.T) {
+	const width = 40
+	wide := strings.Repeat("語", 30) // 60 columns
+	for _, it := range []FilterItem{
+		{Value: "x", Label: "ab", Detail: wide},
+		{Value: "x", Label: wide},
+		{Value: "x", Label: wide, Detail: wide},
+	} {
+		m := newFilterModel("t", []FilterItem{it, {Value: "y", Label: "other"}}, "")
+		next, _ := m.Update(tea.WindowSizeMsg{Width: width, Height: 12})
+		m = next.(filterModel)
+		for _, line := range strings.Split(ansi.Strip(m.View()), "\n") {
+			if !strings.Contains(line, "語") {
+				continue
+			}
+			if w := ansi.StringWidth(line); w > width {
+				t.Errorf("row is %d columns wide in a %d-column terminal: %q", w, width, line)
+			}
+			if !strings.HasSuffix(line, "…") {
+				t.Errorf("cut row is not marked with an ellipsis: %q", line)
+			}
+		}
+	}
+}
