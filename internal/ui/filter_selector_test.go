@@ -237,3 +237,36 @@ func TestFilterModel_QueryWiderThanTheTerminalStaysInView(t *testing.T) {
 		t.Errorf("filtered = %v, want the whole query still matched", m.filtered)
 	}
 }
+
+// Shrinking the terminal with the cursor in the middle of a long query must
+// re-cut the visible slice: the old, wider slice still holds the cursor, so
+// nothing else would shorten it.
+func TestFilterModel_ShrinkingTheTerminalKeepsTheCursorInView(t *testing.T) {
+	query := strings.Repeat("abcdefghij", 4) // 40 characters
+	m := newFilterModel("t", []FilterItem{{Value: "x", Label: query}}, query)
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 12})
+	m = next.(filterModel)
+	m.input.SetCursor(20)
+
+	const width = 20
+	next, _ = m.Update(tea.WindowSizeMsg{Width: width, Height: 12})
+	m = next.(filterModel)
+
+	if got := m.input.Position(); got != 20 {
+		t.Errorf("cursor moved to %d, want it left at 20", got)
+	}
+	if m.input.Value() != query {
+		t.Errorf("query changed to %q", m.input.Value())
+	}
+	shown := ansi.Strip(m.input.View())
+	if n := len([]rune(shown)); n > width {
+		t.Fatalf("input is %d columns wide in a %d-column terminal: %q", n, width, shown)
+	}
+
+	// Widening again shows the whole query.
+	next, _ = m.Update(tea.WindowSizeMsg{Width: 80, Height: 12})
+	m = next.(filterModel)
+	if shown := ansi.Strip(m.input.View()); !strings.Contains(shown, query) {
+		t.Errorf("widened input does not show the whole query: %q", shown)
+	}
+}

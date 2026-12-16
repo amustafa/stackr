@@ -132,7 +132,12 @@ func (m filterModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// edge. Room is kept for the prompt and the cursor itself.
 		if w := msg.Width - len([]rune(m.input.Prompt)) - 1; w > 0 {
 			m.input.Width = w
-			m.input.SetCursor(m.input.Position())
+			// The input only re-cuts its visible slice when the cursor
+			// leaves it, so send the cursor to the end and back: that cuts
+			// the slice to the new width around where the cursor really is.
+			pos := m.input.Position()
+			m.input.CursorEnd()
+			m.input.SetCursor(pos)
 		}
 		m.scroll()
 		return m, nil
