@@ -19,9 +19,9 @@ var checkoutCmd = &cobra.Command{
 With no argument, pick from the tracked branches: type to filter the list by
 name or description (space-separated terms must all match, in any order).
 
-An exact branch name is always switched to directly. An argument that is not
-a branch name is treated as a filter when it matches at least one tracked
-branch: the picker opens already filtered by it, so "sr co sync" lists every
+An exact branch name is always switched to directly, as is anything else git
+knows by name: a tag, a remote branch, "-". Any other argument is treated as
+a filter when it matches at least one tracked branch: the picker opens already filtered by it, so "sr co sync" lists every
 tracked branch matching "sync". An argument that matches nothing, or any
 non-branch argument in a non-interactive run, fails as an unknown branch.`,
 	Args: cobra.MaximumNArgs(1),
@@ -49,11 +49,11 @@ non-branch argument in a non-interactive run, fails as an unknown branch.`,
 			target = selected
 		} else {
 			target = args[0]
-			// An argument that names no branch is a filter: open the picker
-			// on the tracked branches it matches. It never switches on a
-			// partial match by itself, and with nothing to offer the checkout
-			// below fails as it would for any unknown name.
-			if exists, _ := ctx.Git.BranchExists(target); !exists && ctx.Interactive {
+			// An argument git cannot place is a filter: open the picker on
+			// the tracked branches it matches. It never switches on a partial
+			// match by itself, and with nothing to offer the checkout below
+			// fails as it would for any unknown name.
+			if ctx.Interactive && !namesARef(target) {
 				items, err := checkoutItems()
 				if err != nil {
 					return err
@@ -94,6 +94,7 @@ func pickBranch(query string) (string, error) {
 
 // checkoutItems lists the tracked non-trunk branches by name, each with its
 // description — which the filter searches too — and a mark on the current one.
+// The current branch sorts by its name, not its mark.
 func checkoutItems() ([]ui.FilterItem, error) {
 	g, err := ctx.Store.ReadGraph()
 	if err != nil {
@@ -111,8 +112,21 @@ func checkoutItems() ([]ui.FilterItem, error) {
 		}
 		items = append(items, ui.FilterItem{Value: name, Label: name, Detail: detail})
 	}
-	sort.Slice(items, func(i, j int) bool { return items[i].Label < items[j].Label })
+	sort.Slice(items, func(i, j int) bool { return items[i].Value < items[j].Value })
 	return items, nil
+}
+
+// namesARef reports whether git can check target out as it stands: a branch,
+// a tag, a remote branch, or "-" for the previous branch. Such an argument is
+// never read as a filter, whatever tracked branches it also happens to match.
+func namesARef(target string) bool {
+	if target == "-" {
+		return true
+	}
+	if exists, _ := ctx.Git.BranchExists(target); exists {
+		return true
+	}
+	return ctx.Git.RefName(target) != ""
 }
 
 func anyMatch(items []ui.FilterItem, query string) bool {

@@ -355,3 +355,29 @@ func TestDeleteBranchAt_RefusesBranchARebaseAboveWillUpdate(t *testing.T) {
 		t.Fatalf("after the rebase ended: deleted=%v err=%v, want it deleted", deleted, err)
 	}
 }
+
+func TestRefName(t *testing.T) {
+	r, trunk := newRefsRepo(t)
+	commitNew(t, r, "one.txt")
+	mustGit(t, r, "tag", "v1")
+	mustGit(t, r, "checkout", "-b", "feature")
+	commitNew(t, r, "two.txt")
+	sha := mustGit(t, r, "rev-parse", "HEAD")
+
+	for rev, want := range map[string]string{
+		trunk:     "refs/heads/" + trunk,
+		"feature": "refs/heads/feature",
+		"v1":      "refs/tags/v1",
+		"HEAD":    "refs/heads/feature",
+		"@{-1}":   "refs/heads/" + trunk,
+		// Not refs: a filter word, a commit, an expression on a commit.
+		"feat":   "",
+		sha:      "",
+		sha[:7]:  "",
+		"HEAD~1": "",
+	} {
+		if got := r.RefName(rev); got != want {
+			t.Errorf("RefName(%q) = %q, want %q", rev, got, want)
+		}
+	}
+}

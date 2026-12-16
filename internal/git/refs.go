@@ -13,6 +13,18 @@ func (r *Runner) RevParse(rev string) (string, error) {
 	return r.RunGitCapture("rev-parse", rev)
 }
 
+// RefName returns the full name of the ref that rev names — a branch, a tag,
+// a remote-tracking branch, or something that resolves to one such as HEAD or
+// @{-1} — and "" when rev names no ref: a commit hash, an expression like
+// HEAD~2, or nothing at all.
+func (r *Runner) RefName(rev string) string {
+	out, _, err := r.RunGitCaptureAll("rev-parse", "--verify", "--quiet", "--symbolic-full-name", rev)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(out)
+}
+
 // RevParseShort resolves a revision to a short SHA.
 func (r *Runner) RevParseShort(rev string) (string, error) {
 	return r.RunGitCapture("rev-parse", "--short", rev)
