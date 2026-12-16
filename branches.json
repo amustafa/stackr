@@ -1,17 +1,9 @@
 {
   "version": 1,
   "branches": {
-    "co-filter": {
-      "parentBranchName": "main",
-      "parentBranchRevision": "c87f721b831ef68ba2c6ed41e8ad51e13c26dfad",
-      "branchRevision": "c6a01ecace013d8428d2313ad7fcfef25a4d7360",
-      "children": []
-    },
     "main": {
-      "branchRevision": "c87f721b831ef68ba2c6ed41e8ad51e13c26dfad",
-      "children": [
-        "co-filter"
-      ],
+      "branchRevision": "7ffaeacc6f5be030a00602439726fa97e29ae29e",
+      "children": [],
       "isTrunk": true
     }
   }
