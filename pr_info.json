@@ -197,7 +197,7 @@
     "co-filter": {
       "number": 70,
       "title": "feat(checkout): type to filter the branch picker, and take a filter as the argument",
-      "state": "OPEN",
+      "state": "MERGED",
       "url": "https://github.com/amustafa/stackr/pull/70",
       "baseBranch": "main"
     },
