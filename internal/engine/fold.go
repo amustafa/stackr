@@ -140,7 +140,7 @@ func Fold(c *context.Context, opts FoldOpts) error {
 	// delete a checked-out branch, so a worktree holding the parent is removed
 	// first (refusing if dirty), or moved onto trunk if it is the main checkout.
 	parentTracking := readBranchTracking(c, parent)
-	if err := removeWorktreeHolding(c, parent, g.TrunkName()); err != nil {
+	if err := removeWorktreeHolding(c, parent, g.TrunkName(), false); err != nil {
 		return err
 	}
 	// Delete the parent only if it still sits where the fold measured it:

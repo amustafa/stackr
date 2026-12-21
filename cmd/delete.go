@@ -55,7 +55,7 @@ var (
 )
 
 func init() {
-	deleteCmd.Flags().BoolVarP(&deleteFlagForce, "force", "f", false, "force delete")
+	deleteCmd.Flags().BoolVarP(&deleteFlagForce, "force", "f", false, "delete an unmerged branch, and discard uncommitted changes in its worktree")
 	deleteCmd.Flags().BoolVar(&deleteFlagUpstack, "upstack", false, "delete all upstack branches too")
 	rootCmd.AddCommand(deleteCmd)
 }

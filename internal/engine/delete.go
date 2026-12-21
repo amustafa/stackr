@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -22,8 +23,9 @@ type DeleteOpts struct {
 // If the target is checked out in the current checkout, Delete first steps down
 // the stack (like `sr down`) — the returned NavigateResult tells the shell hook
 // where to cd if that lands in another worktree. If the target is checked out
-// in a linked worktree, the worktree is removed first (refusing if it has
-// uncommitted changes), since git cannot delete a checked-out branch. If the
+// in a linked worktree, the worktree is removed first, since git cannot delete a
+// checked-out branch; a worktree with uncommitted changes is refused unless
+// opts.Force is set, which discards them. If the
 // target is checked out in the main checkout, that checkout is moved onto
 // trunk instead — it cannot be removed, and uncommitted work there rides along
 // with the checkout, or git refuses and so does Delete.
@@ -88,12 +90,14 @@ func Delete(c *context.Context, opts DeleteOpts) (NavigateResult, error) {
 			// here. Hand the shell the parent's location to cd to, and
 			// re-anchor this process on the main checkout so the removal and
 			// everything after it run from a directory that still exists.
-			dirty, err := c.Git.IsDirty()
-			if err != nil {
-				return nav, err
-			}
-			if dirty {
-				return nav, fmt.Errorf("worktree for %q at %s has uncommitted changes; commit or stash them first", current, c.Git.Dir)
+			if !opts.Force {
+				dirty, err := c.Git.IsDirty()
+				if err != nil {
+					return nav, err
+				}
+				if dirty {
+					return nav, withForceHint(dirtyWorktreeError(current, c.Git.Dir))
+				}
 			}
 			nav = NavigateResult{Branch: parent, WorktreePath: parentWt}
 			c.Git.Dir = mainRoot
@@ -117,8 +121,8 @@ func Delete(c *context.Context, opts DeleteOpts) (NavigateResult, error) {
 	// delete a branch that is checked out. Do this for every target up front so
 	// a dirty worktree aborts the whole delete before any branch is removed.
 	for _, b := range targets {
-		if err := removeWorktreeHolding(c, b, g.TrunkName()); err != nil {
-			return nav, err
+		if err := removeWorktreeHolding(c, b, g.TrunkName(), opts.Force); err != nil {
+			return nav, withForceHint(err)
 		}
 	}
 
@@ -147,10 +151,11 @@ func Delete(c *context.Context, opts DeleteOpts) (NavigateResult, error) {
 }
 
 // removeWorktreeHolding removes the linked worktree that has branch checked
-// out, if any. It refuses to touch a dirty worktree or the worktree the command
-// is running from. The main checkout cannot be removed, so it is moved onto
+// out, if any. It refuses to touch the worktree the command is running from,
+// and a dirty worktree unless force is set, which discards its uncommitted
+// changes and untracked files. The main checkout cannot be removed, so it is moved onto
 // trunk instead, carrying any uncommitted work along.
-func removeWorktreeHolding(c *context.Context, branch, trunk string) error {
+func removeWorktreeHolding(c *context.Context, branch, trunk string, force bool) error {
 	wtPath, err := c.Git.WorktreeForBranch(branch)
 	if err != nil {
 		return err
@@ -186,23 +191,41 @@ func removeWorktreeHolding(c *context.Context, branch, trunk string) error {
 		return fmt.Errorf("branch %q is checked out in the worktree you are running from; run `sr delete %s` from the main checkout", branch, branch)
 	}
 
-	wtRunner := *c.Git
-	wtRunner.Dir = absPath
-	dirty, err := wtRunner.IsDirty()
-	if err != nil {
-		return fmt.Errorf("checking worktree at %s: %w", absPath, err)
-	}
-	if dirty {
-		return fmt.Errorf("worktree for %q at %s has uncommitted changes; commit or stash them first", branch, absPath)
+	remove := c.Git.WorktreeRemove
+	if force {
+		remove = c.Git.WorktreeRemoveForce
+	} else {
+		wtRunner := *c.Git
+		wtRunner.Dir = absPath
+		dirty, err := wtRunner.IsDirty()
+		if err != nil {
+			return fmt.Errorf("checking worktree at %s: %w", absPath, err)
+		}
+		if dirty {
+			return dirtyWorktreeError(branch, absPath)
+		}
 	}
 
-	if err := c.Git.WorktreeRemove(absPath); err != nil {
+	if err := remove(absPath); err != nil {
 		return fmt.Errorf("removing worktree at %s: %w", absPath, err)
 	}
 	if !c.Quiet {
 		fmt.Printf("Removed worktree at %s\n", absPath)
 	}
 	return nil
+}
+
+var errDirtyWorktree = errors.New("commit or stash them first")
+
+func dirtyWorktreeError(branch, path string) error {
+	return fmt.Errorf("worktree for %q at %s has uncommitted changes; %w", branch, path, errDirtyWorktree)
+}
+
+func withForceHint(err error) error {
+	if errors.Is(err, errDirtyWorktree) {
+		return fmt.Errorf("%w, or pass --force to discard them", err)
+	}
+	return err
 }
 
 // vacateOntoTrunk moves the checkout at dir off the branch it holds and onto
