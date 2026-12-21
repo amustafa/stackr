@@ -1,9 +1,17 @@
 {
   "version": 1,
   "branches": {
+    "delete-force-dirty-worktree": {
+      "parentBranchName": "main",
+      "parentBranchRevision": "7ffaeacc6f5be030a00602439726fa97e29ae29e",
+      "branchRevision": "7ffaeacc6f5be030a00602439726fa97e29ae29e",
+      "children": []
+    },
     "main": {
       "branchRevision": "7ffaeacc6f5be030a00602439726fa97e29ae29e",
-      "children": [],
+      "children": [
+        "delete-force-dirty-worktree"
+      ],
       "isTrunk": true
     }
   }
