@@ -4,7 +4,7 @@
     "delete-force-dirty-worktree": {
       "parentBranchName": "main",
       "parentBranchRevision": "7ffaeacc6f5be030a00602439726fa97e29ae29e",
-      "branchRevision": "7ffaeacc6f5be030a00602439726fa97e29ae29e",
+      "branchRevision": "769acf3ebee19e2232745559cdb14834647798fa",
       "children": []
     },
     "main": {
