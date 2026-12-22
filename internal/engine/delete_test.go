@@ -3,6 +3,7 @@ package engine
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/amustafa/stackr/internal/context"
@@ -253,8 +254,12 @@ func TestDelete_FromOwnWorktree_Dirty_Fails(t *testing.T) {
 	}
 
 	cB := contextAt(t, canonicalPath(wtB))
-	if _, err := Delete(cB, DeleteOpts{}); err == nil {
+	_, err := Delete(cB, DeleteOpts{})
+	if err == nil {
 		t.Fatal("delete from dirty own worktree succeeded; want error")
+	}
+	if !strings.Contains(err.Error(), "--force") {
+		t.Errorf("error should point at --force, got: %v", err)
 	}
 
 	if !branchExists(t, c, "b") {
@@ -262,6 +267,106 @@ func TestDelete_FromOwnWorktree_Dirty_Fails(t *testing.T) {
 	}
 	if _, err := os.Stat(wtB); err != nil {
 		t.Errorf("worktree at %s was removed despite being dirty", wtB)
+	}
+}
+
+// With Force, uncommitted and untracked files in the target's worktree are
+// discarded and the delete goes through.
+func TestDelete_DirtyWorktree_Force_RemovesWorktreeAndBranch(t *testing.T) {
+	c, trunk := newBaseRepo(t)
+
+	if err := Create(c, CreateOpts{Name: "a"}); err != nil {
+		t.Fatalf("create a: %v", err)
+	}
+	if err := c.Git.Checkout(trunk); err != nil {
+		t.Fatalf("checkout trunk: %v", err)
+	}
+	wtA := addWorktree(t, c, "a")
+	if err := os.WriteFile(filepath.Join(wtA, "wip.txt"), []byte("wip"), 0o644); err != nil {
+		t.Fatalf("write wip file: %v", err)
+	}
+
+	if _, err := Delete(c, DeleteOpts{Name: "a", Force: true}); err != nil {
+		t.Fatalf("forced delete of dirty worktree: %v", err)
+	}
+
+	if _, err := os.Stat(wtA); !os.IsNotExist(err) {
+		t.Errorf("worktree at %s still exists after forced delete", wtA)
+	}
+	if branchExists(t, c, "a") {
+		t.Error("branch a still exists after forced delete")
+	}
+}
+
+func TestDelete_FromOwnWorktree_Dirty_Force_RemovesWorktreeAndBranch(t *testing.T) {
+	c, trunk := newBaseRepo(t)
+
+	if err := Create(c, CreateOpts{Name: "a"}); err != nil {
+		t.Fatalf("create a: %v", err)
+	}
+	if err := Create(c, CreateOpts{Name: "b"}); err != nil {
+		t.Fatalf("create b: %v", err)
+	}
+	if err := c.Git.Checkout(trunk); err != nil {
+		t.Fatalf("checkout trunk: %v", err)
+	}
+	wtA := addWorktree(t, c, "a")
+	wtB := addWorktree(t, c, "b")
+	if err := os.WriteFile(filepath.Join(wtB, "wip.txt"), []byte("wip"), 0o644); err != nil {
+		t.Fatalf("write wip file: %v", err)
+	}
+
+	cB := contextAt(t, canonicalPath(wtB))
+	nav, err := Delete(cB, DeleteOpts{Force: true})
+	if err != nil {
+		t.Fatalf("forced delete from dirty own worktree: %v", err)
+	}
+
+	if got := canonicalPath(nav.WorktreePath); got != canonicalPath(wtA) {
+		t.Errorf("navigation points at %q, want parent worktree %q", got, wtA)
+	}
+	if _, err := os.Stat(wtB); !os.IsNotExist(err) {
+		t.Errorf("worktree at %s still exists after forced delete", wtB)
+	}
+	if branchExists(t, c, "b") {
+		t.Error("branch b still exists after forced delete")
+	}
+}
+
+// Force discards changes only in a worktree that is removed. A linked worktree
+// whose parent is checked out nowhere steps down onto the parent and survives,
+// uncommitted work and all.
+func TestDelete_FromOwnWorktree_ParentCheckedOutNowhere_Force_KeepsWorktreeAndChanges(t *testing.T) {
+	c, trunk := newBaseRepo(t)
+
+	if err := Create(c, CreateOpts{Name: "a"}); err != nil {
+		t.Fatalf("create a: %v", err)
+	}
+	if err := Create(c, CreateOpts{Name: "b"}); err != nil {
+		t.Fatalf("create b: %v", err)
+	}
+	if err := c.Git.Checkout(trunk); err != nil {
+		t.Fatalf("checkout trunk: %v", err)
+	}
+	wtB := addWorktree(t, c, "b")
+	wip := filepath.Join(wtB, "wip.txt")
+	if err := os.WriteFile(wip, []byte("wip"), 0o644); err != nil {
+		t.Fatalf("write wip file: %v", err)
+	}
+
+	cB := contextAt(t, canonicalPath(wtB))
+	if _, err := Delete(cB, DeleteOpts{Force: true}); err != nil {
+		t.Fatalf("forced delete from own worktree: %v", err)
+	}
+
+	if branchExists(t, c, "b") {
+		t.Error("branch b still exists after forced delete")
+	}
+	if _, err := os.Stat(wip); err != nil {
+		t.Errorf("uncommitted file in the surviving worktree was lost: %v", err)
+	}
+	if got, _ := cB.Git.CurrentBranch(); got != "a" {
+		t.Errorf("worktree is on %q, want the parent a", got)
 	}
 }
 

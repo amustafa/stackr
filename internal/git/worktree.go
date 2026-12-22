@@ -18,6 +18,12 @@ func (r *Runner) WorktreeRemove(path string) error {
 	return r.RunGit("worktree", "remove", path)
 }
 
+// WorktreeRemoveForce removes the worktree at path even when it holds
+// uncommitted changes or untracked files, which are lost.
+func (r *Runner) WorktreeRemoveForce(path string) error {
+	return r.RunGit("worktree", "remove", "--force", path)
+}
+
 // WorktreeList returns all worktrees by parsing `git worktree list --porcelain`.
 func (r *Runner) WorktreeList() ([]WorktreeEntry, error) {
 	out, err := r.RunGitCapture("worktree", "list", "--porcelain")
