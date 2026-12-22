@@ -1,17 +1,9 @@
 {
   "version": 1,
   "branches": {
-    "delete-force-dirty-worktree": {
-      "parentBranchName": "main",
-      "parentBranchRevision": "7ffaeacc6f5be030a00602439726fa97e29ae29e",
-      "branchRevision": "d2da0db9d810689eb43c01a38e90f255d57bf0b5",
-      "children": []
-    },
     "main": {
-      "branchRevision": "7ffaeacc6f5be030a00602439726fa97e29ae29e",
-      "children": [
-        "delete-force-dirty-worktree"
-      ],
+      "branchRevision": "9b76e4c4af1cb03182a68bc08a36e3419d1c8783",
+      "children": [],
       "isTrunk": true
     }
   }
