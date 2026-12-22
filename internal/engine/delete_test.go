@@ -333,6 +333,43 @@ func TestDelete_FromOwnWorktree_Dirty_Force_RemovesWorktreeAndBranch(t *testing.
 	}
 }
 
+// Force discards changes only in a worktree that is removed. A linked worktree
+// whose parent is checked out nowhere steps down onto the parent and survives,
+// uncommitted work and all.
+func TestDelete_FromOwnWorktree_ParentCheckedOutNowhere_Force_KeepsWorktreeAndChanges(t *testing.T) {
+	c, trunk := newBaseRepo(t)
+
+	if err := Create(c, CreateOpts{Name: "a"}); err != nil {
+		t.Fatalf("create a: %v", err)
+	}
+	if err := Create(c, CreateOpts{Name: "b"}); err != nil {
+		t.Fatalf("create b: %v", err)
+	}
+	if err := c.Git.Checkout(trunk); err != nil {
+		t.Fatalf("checkout trunk: %v", err)
+	}
+	wtB := addWorktree(t, c, "b")
+	wip := filepath.Join(wtB, "wip.txt")
+	if err := os.WriteFile(wip, []byte("wip"), 0o644); err != nil {
+		t.Fatalf("write wip file: %v", err)
+	}
+
+	cB := contextAt(t, canonicalPath(wtB))
+	if _, err := Delete(cB, DeleteOpts{Force: true}); err != nil {
+		t.Fatalf("forced delete from own worktree: %v", err)
+	}
+
+	if branchExists(t, c, "b") {
+		t.Error("branch b still exists after forced delete")
+	}
+	if _, err := os.Stat(wip); err != nil {
+		t.Errorf("uncommitted file in the surviving worktree was lost: %v", err)
+	}
+	if got, _ := cB.Git.CurrentBranch(); got != "a" {
+		t.Errorf("worktree is on %q, want the parent a", got)
+	}
+}
+
 // Deleting the current branch from the main checkout when the parent lives in
 // a worktree: the checkout must be parked off the doomed branch (on trunk) and
 // the navigation must point at the parent's worktree.

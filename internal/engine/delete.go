@@ -29,6 +29,10 @@ type DeleteOpts struct {
 // target is checked out in the main checkout, that checkout is moved onto
 // trunk instead — it cannot be removed, and uncommitted work there rides along
 // with the checkout, or git refuses and so does Delete.
+//
+// Force only discards changes in a worktree that is removed. A checkout that
+// survives the delete — the main checkout, or a linked worktree that steps
+// down onto a parent checked out nowhere else — keeps its uncommitted work.
 func Delete(c *context.Context, opts DeleteOpts) (NavigateResult, error) {
 	var nav NavigateResult
 
