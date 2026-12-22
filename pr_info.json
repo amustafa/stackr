@@ -197,7 +197,7 @@
     "delete-force-dirty-worktree": {
       "number": 71,
       "title": "feat(delete): --force discards uncommitted changes in the branch's worktree",
-      "state": "OPEN",
+      "state": "MERGED",
       "url": "https://github.com/amustafa/stackr/pull/71",
       "baseBranch": "main"
     },
