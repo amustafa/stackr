@@ -197,6 +197,17 @@ func pushPhase(c *context.Context, cfg *store.Config, ready []Classification) ([
 	// avoid. That includes branches we expected to be ABSENT: a ref created
 	// during preflight fails the empty-expect lease just as surely.
 	for _, class := range ready {
+		// The verdict was reached about one local commit. If the branch has
+		// moved since, pushing would publish a commit nobody checked — and the
+		// lease, which only watches the remote, would let it through.
+		if class.LocalSHA != "" {
+			if local, err := c.Git.RevParse(class.Branch); err != nil || local != class.LocalSHA {
+				return nil, fmt.Errorf(
+					"%s changed locally while you were resolving — nothing was pushed.\n"+
+						"Run `sr submit` again to re-check it.", class.Branch)
+			}
+		}
+
 		ref := cfg.Remote + "/" + class.Branch
 		now, err := c.Git.RevParse(ref)
 		exists := err == nil

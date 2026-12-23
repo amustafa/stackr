@@ -142,6 +142,7 @@ func Delete(c *context.Context, opts DeleteOpts) (NavigateResult, error) {
 		// Drop the Push Record too: a branch name that is later recreated must
 		// not inherit a claim on a remote it never wrote (ADR-0014).
 		_ = c.Store.DeletePushRecordsForBranch(b)
+		c.Git.ForgetOwnPushes(b)
 		if !c.Quiet {
 			if opts.Upstack {
 				fmt.Printf("Deleted %s\n", b)

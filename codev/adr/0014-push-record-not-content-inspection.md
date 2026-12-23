@@ -14,7 +14,17 @@ The Push Record has **three** outcomes, and the difference between the last two 
 
 - **Matches** — provably ours, force.
 - **Differs** — somebody else wrote. Stop. The content tiers may not clear this.
-- **Absent** — this clone has never pushed the branch and has no claim either way; fall through to the heuristics.
+- **Absent** — this clone has never pushed the branch, by stackr or by git, and has no claim either way; fall through to the heuristics.
+
+### Two refinements to "differs"
+
+A push made outside stackr — a raw `git push`, an agent, another tool — never writes the Push Record, so the record alone would call this clone's own push somebody else's. Git already keeps the missing fact: every push from this clone is logged as `update by push` in the remote-tracking ref's reflog, which is as local as the record and carries the same meaning. So "what we last left there" is the later of the Push Record and the newest such reflog entry. The later one, never merely any one: a remote that descends from something we pushed long ago says nothing about what became of our later pushes, so a record with no timestamp is never overruled by a push of a different commit. And only a push made since the local branch came to be: the reflog belongs to the remote-tracking ref and outlives the local branch, so a name that is deleted and reused would otherwise inherit the claim that deleting a branch exists to drop. Deleting a branch through stackr empties that reflog as well.
+
+Both witnesses keep time in whole seconds, and a reflog loses its oldest entries to expiry, so sometimes neither question has an answer: a record and a push of a different commit fall in the same second, or the push is older than anything left of the branch's own reflog. Then there are two candidates for what we last left there. The branch is judged against each, and only a verdict the two share stands; otherwise it needs a decision, and sync leaves it alone.
+
+When the remote is not what we last left but **descends from it**, nobody removed anything of ours, and what somebody else wrote is exactly the commits on top. That is the one shape in which content can be trusted, because the objection below is about deletions and a descendant has none. Each added commit is replayed alone onto local: if every one is a no-op, forcing is lossless; otherwise the commits from the first missing one onwards have to come down first (from the first, because a later commit can be a no-op only for want of the earlier one, as a revert is). `sr sync` offers to bring them down; `sr submit` asks.
+
+A remote that neither equals nor descends from what we last left was rewritten by somebody else, and still stops.
 
 Fallback tiers, reached only when the record is absent, each failing conservative (any unexpected exit, unrelated histories, or missing merge base prompts):
 
@@ -33,6 +43,6 @@ Why a mismatch is not clearable: if a collaborator force-pushes with a commit **
 
 - A clone that has never pushed a branch falls through to heuristics, which is correct: it has no grounds to claim the remote is its own work.
 - The record must be garbage-collected wherever the graph drops a branch, or a recreated branch name inherits a stale claim.
-- Every operation that settles local against remote writes it — including "overwrite local with remote", which is not a push.
+- Every operation that settles local against remote writes it — including "overwrite local with remote", which is not a push. Replaying the remote's new commits onto a rewritten local branch settles it the same way: local then holds everything that remote commit does.
 - Restacking cannot perturb tier 1, since the record concerns the remote and rewriting local touches neither side of the comparison. This is what lets **Preflight** restack freely mid-loop.
 - `--force-with-lease` must be pinned to the inspected SHA (`--force-with-lease=refs/heads/<B>:<sha>`). The unqualified form compares against the remote-tracking ref, which the preflight fetch has just updated, making the lease vacuous — verified empirically to destroy a collaborator's commit.

@@ -23,6 +23,15 @@ type RestackOpts struct {
 	// left as-is instead of halting the whole operation. Used by `sr sync`.
 	SkipBlocked bool
 
+	// Within, when non-nil, limits the restack to these branches whatever
+	// the scope above would otherwise reach. `sr sync --stack` uses it to
+	// stay inside the stack it was asked about.
+	Within map[string]bool
+
+	// Sweep says Branch was chosen by the command to set the reach, not named
+	// by the operator, so it gets no exemption from the frozen wall.
+	Sweep bool
+
 	// Base explicitly re-points the target branch's base commit before
 	// restacking. This is the escape hatch for a branch whose base was lost or
 	// corrupted beyond automatic recovery — see BaseUnresolvedError.
@@ -103,6 +112,16 @@ func Restack(c *context.Context, opts RestackOpts) error {
 		toRestack = append(toRestack, g.UpstackTopo(branch)...)
 	}
 
+	if opts.Within != nil {
+		kept := toRestack[:0]
+		for _, name := range toRestack {
+			if opts.Within[name] {
+				kept = append(kept, name)
+			}
+		}
+		toRestack = kept
+	}
+
 	if len(toRestack) == 0 {
 		if !c.Quiet {
 			fmt.Println("Nothing to restack")
@@ -130,7 +149,7 @@ func Restack(c *context.Context, opts RestackOpts) error {
 	// command is an explicit instruction, so it is exempt from the frozen wall
 	// (ADR-0015).
 	exempt := map[string]bool{}
-	if opts.Branch != "" || opts.Only {
+	if !opts.Sweep && (opts.Branch != "" || opts.Only) {
 		exempt[branch] = true
 	}
 

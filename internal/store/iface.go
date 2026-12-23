@@ -1,6 +1,10 @@
 package store
 
-import "github.com/amustafa/stackr/internal/graph"
+import (
+	"time"
+
+	"github.com/amustafa/stackr/internal/graph"
+)
 
 // Backend defines the interface for stackr metadata storage.
 type Backend interface {
@@ -34,6 +38,7 @@ type Backend interface {
 	// Push Records are Local Data by design — see ADR-0014. They must never be
 	// written into the shared metadata at refs/stackr/data.
 	PushRecordFor(remote, branch string) string
+	PushRecordTimeFor(remote, branch string) time.Time
 	SetPushRecord(remote, branch, sha string) error
 	DeletePushRecordsForBranch(branch string) error
 }

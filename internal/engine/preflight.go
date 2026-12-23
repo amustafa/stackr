@@ -113,7 +113,8 @@ func Preflight(c *context.Context, opts SubmitOpts, cfg *store.Config, set []str
 
 		// Content Divergence. Decide, then re-classify — the remediation may
 		// have made the push trivially safe.
-		action, err := decideRemediation(c, opts, name, class)
+		frozen := g.Branches[name] != nil && g.Branches[name].Frozen
+		action, err := decideRemediation(c, opts, name, class, frozen)
 		if err != nil {
 			return result, err
 		}
@@ -203,7 +204,10 @@ var errPreflightStopped = fmt.Errorf("preflight stopped")
 // Non-interactive submit fails rather than skipping — unlike `sr get`, which
 // only mutates locally. Submit publishes, and a branch skipped mid-stack strands
 // every PR above it on a base that was never updated.
-func decideRemediation(c *context.Context, opts SubmitOpts, name string, class Classification) (string, error) {
+//
+// frozen says the branch is frozen, which sync passes over: sending the
+// operator to `sr sync --update` for it would get them nowhere.
+func decideRemediation(c *context.Context, opts SubmitOpts, name string, class Classification, frozen bool) (string, error) {
 	if opts.Force {
 		if !c.Quiet {
 			fmt.Printf("%s: %s — overwriting the remote (--force)\n", name, class.Reason)
@@ -212,6 +216,11 @@ func decideRemediation(c *context.Context, opts SubmitOpts, name string, class C
 	}
 	if opts.NoForce {
 		return "", fmt.Errorf("%s: %s (refusing to force with --no-force)", name, class.Reason)
+	}
+	if !c.Interactive && class.RemoteAdded && !frozen && cannotReplay(c, class) == "" {
+		return "", fmt.Errorf("%s: %s\n"+
+			"Nothing was pushed. Bring them down with `sr sync --stack --update`, then submit again.",
+			name, class.Reason)
 	}
 	if !c.Interactive {
 		return "", fmt.Errorf("%s: %s\n"+

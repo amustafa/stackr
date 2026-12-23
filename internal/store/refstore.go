@@ -208,6 +208,10 @@ func (rs *RefStore) PushRecordFor(remote, branch string) string {
 	return rs.local.PushRecordFor(remote, branch)
 }
 
+func (rs *RefStore) PushRecordTimeFor(remote, branch string) time.Time {
+	return rs.local.PushRecordTimeFor(remote, branch)
+}
+
 func (rs *RefStore) SetPushRecord(remote, branch, sha string) error {
 	return rs.local.SetPushRecord(remote, branch, sha)
 }
