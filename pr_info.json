@@ -243,6 +243,13 @@
       "url": "https://github.com/amustafa/stackr/pull/61",
       "baseBranch": "main"
     },
+    "fix-sync-untracked-local-branch": {
+      "number": 74,
+      "title": "fix(sync): pass over a tracked branch that has no local ref",
+      "state": "OPEN",
+      "url": "https://github.com/amustafa/stackr/pull/74",
+      "baseBranch": "main"
+    },
     "fix/restack-skip-dirty-current-worktree": {
       "number": 60,
       "title": "restack: skip, don't abort, when the current worktree has uncommitted changes",
