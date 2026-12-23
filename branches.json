@@ -1,9 +1,17 @@
 {
   "version": 1,
   "branches": {
+    "feat/own-push-evidence-and-sync-update": {
+      "parentBranchName": "main",
+      "parentBranchRevision": "9b76e4c4af1cb03182a68bc08a36e3419d1c8783",
+      "branchRevision": "9b76e4c4af1cb03182a68bc08a36e3419d1c8783",
+      "children": []
+    },
     "main": {
       "branchRevision": "9b76e4c4af1cb03182a68bc08a36e3419d1c8783",
-      "children": [],
+      "children": [
+        "feat/own-push-evidence-and-sync-update"
+      ],
       "isTrunk": true
     }
   }
