@@ -159,3 +159,28 @@ func isSHA(s string) bool {
 	}
 	return true
 }
+
+// DivergedCommits lists the commits local and remote do not share, oldest
+// first, leaving out every pair that makes the same change on both sides:
+// a branch rebased onto a new base has new commit ids and nothing to list.
+// Commits reachable from any of exclude are left out as well, so the commits a
+// newer base brought along are not counted as the branch's own.
+func (r *Runner) DivergedCommits(local, remote string, exclude ...string) (localOnly, remoteOnly []string, err error) {
+	args := []string{"rev-list", "--left-right", "--cherry-pick", "--reverse", local + "..." + remote}
+	for _, ex := range exclude {
+		args = append(args, "^"+ex)
+	}
+	out, err := r.RunGitCapture(args...)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, line := range nonEmptyLines(out) {
+		switch {
+		case strings.HasPrefix(line, "<"):
+			localOnly = append(localOnly, line[1:])
+		case strings.HasPrefix(line, ">"):
+			remoteOnly = append(remoteOnly, line[1:])
+		}
+	}
+	return localOnly, remoteOnly, nil
+}
