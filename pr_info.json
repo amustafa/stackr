@@ -201,13 +201,6 @@
       "url": "https://github.com/amustafa/stackr/pull/73",
       "baseBranch": "main"
     },
-    "feat/own-push-evidence-and-sync-update": {
-      "number": 72,
-      "title": "feat(sync): recognise this clone's own raw pushes, and bring new remote commits down",
-      "state": "MERGED",
-      "url": "https://github.com/amustafa/stackr/pull/72",
-      "baseBranch": "main"
-    },
     "fix-fold-keep": {
       "number": 63,
       "title": "fix(fold): carry commits over instead of squashing, and make --keep work",
@@ -241,13 +234,6 @@
       "title": "sync: keep a branch whose merged or closed PR was superseded by an open one",
       "state": "OPEN",
       "url": "https://github.com/amustafa/stackr/pull/61",
-      "baseBranch": "main"
-    },
-    "fix-sync-untracked-local-branch": {
-      "number": 74,
-      "title": "fix(sync): pass over a tracked branch that has no local ref",
-      "state": "MERGED",
-      "url": "https://github.com/amustafa/stackr/pull/74",
       "baseBranch": "main"
     },
     "fix/restack-skip-dirty-current-worktree": {
