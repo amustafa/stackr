@@ -288,6 +288,13 @@
       "baseBranch": "main",
       "stackNumber": 56
     },
+    "same-commits-different-base-options": {
+      "number": 78,
+      "title": "feat(sync, submit): ask about the base when both sides hold the same commits",
+      "state": "OPEN",
+      "url": "https://github.com/amustafa/stackr/pull/78",
+      "baseBranch": "main"
+    },
     "skill-prompt-block": {
       "number": 10,
       "title": "Inject always-on stackr pointer block into CLAUDE.md on install",
