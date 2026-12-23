@@ -573,11 +573,11 @@ func TestDecideRemediation_DoesNotPointAFrozenBranchAtSync(t *testing.T) {
 	}
 	e.ctx.Interactive = false
 
-	_, err := decideRemediation(e.ctx, SubmitOpts{}, "a", class, false)
+	_, err := decideRemediation(e.ctx, SubmitOpts{}, "a", class, false, nil)
 	if err == nil || !strings.Contains(err.Error(), "sr sync") {
 		t.Fatalf("unfrozen: err = %v, want the pointer to sr sync", err)
 	}
-	_, err = decideRemediation(e.ctx, SubmitOpts{}, "a", class, true)
+	_, err = decideRemediation(e.ctx, SubmitOpts{}, "a", class, true, nil)
 	if err == nil || strings.Contains(err.Error(), "sr sync") {
 		t.Fatalf("frozen: err = %v, want no pointer to sr sync", err)
 	}
