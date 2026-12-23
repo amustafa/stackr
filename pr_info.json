@@ -331,22 +331,6 @@
       "url": "https://github.com/amustafa/stackr/pull/57",
       "baseBranch": "main"
     },
-    "submit-remediate-in-worktree": {
-      "number": 76,
-      "title": "fix(submit): settle a diverged branch in its own worktree, and offer only merges that have something to merge",
-      "state": "MERGED",
-      "url": "https://github.com/amustafa/stackr/pull/76",
-      "baseBranch": "sync-decide-rewritten-remote",
-      "stackNumber": 77
-    },
-    "sync-decide-rewritten-remote": {
-      "number": 75,
-      "title": "feat(sync): say how a rewritten remote differs, and ask what to do about it",
-      "state": "MERGED",
-      "url": "https://github.com/amustafa/stackr/pull/75",
-      "baseBranch": "main",
-      "stackNumber": 77
-    },
     "sync-readable-output": {
       "number": 55,
       "title": "feat(sync): make the output a report, not a git transcript",
