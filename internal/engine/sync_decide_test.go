@@ -84,7 +84,7 @@ func TestSyncDecide_SameCommitsOffersNoPull(t *testing.T) {
 		t.Fatalf("asked %d times, want once", len(*asked))
 	}
 	ask := (*asked)[0]
-	if !strings.Contains(ask.title, "same commits, different base") {
+	if !strings.Contains(ask.title, "same commits on a different base") {
 		t.Errorf("the question does not name the difference:\n%s", ask.title)
 	}
 	for _, o := range ask.options {
@@ -100,6 +100,10 @@ func TestSyncDecide_SameCommitsOffersNoPull(t *testing.T) {
 func TestSyncDecide_OverwriteLocalTakesTheRemoteWhole(t *testing.T) {
 	e := setupPreflightStack(t)
 	e.collabRecommitsA()
+	// A commit of ours the remote lacks, so this is not merely another base.
+	e.git(e.ctx.Git, "checkout", "a")
+	e.commit(e.ctx.Git, "mine.txt", "mine\n", "local work the remote lacks")
+	e.git(e.ctx.Git, "checkout", "c")
 	theirs := e.collabForcePushesA()
 	answerRemoteAction(t, e, syncOptOverwrite)
 
@@ -201,5 +205,46 @@ func TestMeasureGap_LeavesTrunkCommitsOut(t *testing.T) {
 	}
 	if got := gap.String(); got != "same commits, different base" {
 		t.Errorf("gap = %q (local only %v, remote only %v)", got, gap.localOnly, gap.remoteOnly)
+	}
+}
+
+// Same commits on another base: the choices are about the base, and keeping
+// the local one settles the remote so that submit pushes without asking.
+func TestSyncDecide_SameCommits_KeepLocalBaseSettlesTheRemote(t *testing.T) {
+	e := setupPreflightStack(t)
+	e.collabRecommitsA()
+	theirs := e.collabForcePushesA()
+	before := e.tip("a")
+	asked := answerRemoteAction(t, e, syncOptKeepLocalBase)
+
+	out := e.runUpdate(nil, false)
+
+	if len(*asked) != 1 || !strings.Contains((*asked)[0].title, "same commits on a different base") {
+		t.Fatalf("asked = %+v, want one question about the base", *asked)
+	}
+	for _, o := range (*asked)[0].options {
+		if o == syncOptOverwrite || o == syncOptPull {
+			t.Errorf("%q was offered where only the base differs", o)
+		}
+	}
+	if got := e.tip("a"); got != before {
+		t.Errorf("a moved to %s\n%s", got, out)
+	}
+	if rec := e.ctx.Store.PushRecordFor("origin", "a"); rec != theirs {
+		t.Errorf("push record = %s, want the remote tip %s", rec, theirs)
+	}
+	e.wantDisposition(e.classify("a"), DispPushForce)
+}
+
+func TestSyncDecide_SameCommits_TakeRemoteBaseMovesTheBranch(t *testing.T) {
+	e := setupPreflightStack(t)
+	e.collabRecommitsA()
+	theirs := e.collabForcePushesA()
+	answerRemoteAction(t, e, syncOptTakeRemoteBase)
+
+	out := e.runUpdate(nil, false)
+
+	if got := e.tip("a"); got != theirs {
+		t.Fatalf("a = %s, want the remote tip %s\n%s", got, theirs, out)
 	}
 }

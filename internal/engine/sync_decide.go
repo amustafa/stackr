@@ -18,6 +18,11 @@ const (
 	syncOptPull      = "Pull down changes   (replay the commits only the remote has onto your branch)"
 	syncOptOverwrite = "Overwrite local     (make your branch exactly what the remote holds)"
 	syncOptSkip      = "Skip                (leave both as they are; your branch is still restacked)"
+
+	// Offered in place of the overwrite when both sides hold the same commits
+	// and only the base differs.
+	syncOptKeepLocalBase  = "Keep local base     (your branch stays as it is; `sr submit` will push it without asking)"
+	syncOptTakeRemoteBase = "Take remote base    (move your branch to the remote's; what is above it is restacked)"
 )
 
 // remoteGap is how a branch and its remote differ in what they contain, as
@@ -41,6 +46,12 @@ func (gap remoteGap) String() string {
 		return fmt.Sprintf("%s only on the remote, %s only on your branch",
 			plural(r, "commit", "commits"), plural(l, "commit", "commits"))
 	}
+}
+
+// sameCommits reports that the two sides differ in nothing but the base their
+// commits sit on.
+func (gap remoteGap) sameCommits() bool {
+	return len(gap.localOnly) == 0 && len(gap.remoteOnly) == 0
 }
 
 // measureGap compares the two commits a classification looked at. Trunk's own
@@ -86,7 +97,12 @@ func decideUnsettledRemote(c *context.Context, g *graph.Graph, cfg *store.Config
 		title += ":\n" + subjectLines(c, gap.remoteOnly)
 	}
 	options := []string{syncOptOverwrite, syncOptSkip}
-	if gap.canPull(c) {
+	switch {
+	case gap.sameCommits():
+		// Only the base differs, so nothing can be lost either way.
+		title = fmt.Sprintf("%s: the remote has the same commits on a different base\n(%s)", name, why)
+		options = []string{syncOptKeepLocalBase, syncOptTakeRemoteBase, syncOptSkip}
+	case gap.canPull(c):
 		options = append([]string{syncOptPull}, options...)
 	}
 
@@ -106,7 +122,16 @@ func decideUnsettledRemote(c *context.Context, g *graph.Graph, cfg *store.Config
 		pinChildBases(c, g, name, class.LocalSHA)
 		note = applyRemoteNews(c, cfg.Remote, name, news)
 		done = fmt.Sprintf("Updated %s with %s from %s", name, plural(len(gap.remoteOnly), "commit", "commits"), cfg.Remote)
-	case syncOptOverwrite:
+	case syncOptKeepLocalBase:
+		// The remote holds nothing local lacks, so it is settled as it
+		// stands: recorded as what we left there, which is what lets submit
+		// push over it without asking again.
+		recordAdopted(c, cfg.Remote, name, class.RemoteSHA)
+		if !c.Quiet {
+			fmt.Printf("%s: keeping your base; `sr submit` will push it over %s\n", name, abbrev(class.RemoteSHA))
+		}
+		return false, nil
+	case syncOptOverwrite, syncOptTakeRemoteBase:
 		pinChildBases(c, g, name, class.LocalSHA)
 		note = overwriteLocalWithRemote(c, cfg.Remote, name, class)
 		done = fmt.Sprintf("%s now holds what %s/%s holds (%s); it was at %s",

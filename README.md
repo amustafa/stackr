@@ -295,6 +295,8 @@ When a remote branch holds commits somebody added on top of what this clone last
 - **Overwrite local** makes the local branch exactly what the remote holds.
 - **Skip** leaves both as they are; the local branch is still restacked, and `sr submit` will ask.
 
+When both sides hold the same commits and only the base differs, as after GitHub rebases a stack whose bottom pull request merged, the choices are about the base instead: **Keep local base** leaves the branch as it is and lets `sr submit` push it without asking, **Take remote base** moves the branch to the remote's, and **Skip** decides nothing. `sr submit` asks the same question in that case.
+
 An unattended sync, or one run with `--update`, reports such a remote and leaves it alone.
 
 ### Collaboration
