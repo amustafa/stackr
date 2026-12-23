@@ -16,6 +16,15 @@ type SyncOpts struct {
 	Restack bool
 	Clean   bool
 	All     bool
+
+	// Stack limits the sync to the current branch's stack — its lineage down
+	// to trunk and everything stacked on it. Trunk is still fetched and
+	// fast-forwarded, since the stack is rebased onto it.
+	Stack bool
+
+	// Update brings new remote commits down into local branches without
+	// asking, the way Clean deletes without asking.
+	Update bool
 }
 
 // Sync fetches trunk from remote, rebases onto it, restacks, and cleans merged branches.
@@ -31,6 +40,20 @@ func Sync(c *context.Context, opts SyncOpts) error {
 
 	trunk := g.TrunkName()
 	origBranch, _ := c.Git.CurrentBranch()
+
+	if opts.Stack && opts.All {
+		return fmt.Errorf("--stack and --all are mutually exclusive")
+	}
+	var scope map[string]bool
+	if opts.Stack {
+		if !g.Has(origBranch) || g.IsTrunk(origBranch) {
+			return fmt.Errorf("--stack needs a tracked branch checked out; %q is not one", origBranch)
+		}
+		scope = map[string]bool{}
+		for _, name := range stackOf(g, origBranch) {
+			scope[name] = true
+		}
+	}
 
 	// Fetch from remote.
 	if !c.Quiet {
@@ -66,7 +89,7 @@ func Sync(c *context.Context, opts SyncOpts) error {
 	// to ask; --clean deletes without prompting. Each deletion is reported
 	// with the evidence that justified it, so a branch that disappears on the
 	// unprompted path never does so unexplained.
-	cleaned, err := cleanMergedBranches(c, g, trunk, c.Interactive && !opts.Clean)
+	cleaned, err := cleanMergedBranchesIn(c, g, trunk, c.Interactive && !opts.Clean, scope)
 	if err != nil {
 		return err
 	}
@@ -80,11 +103,31 @@ func Sync(c *context.Context, opts SyncOpts) error {
 		return err
 	}
 
-	// Restack all stacks. Restack narrates each move and closes with a
-	// summary of its own, so no header is needed here.
+	// Bring down what others pushed onto our branches before restacking, so
+	// the restack carries it up the stack in the same pass.
+	if err := updateFromRemote(c, g, cfg, scope, opts.Update); err != nil {
+		return err
+	}
+
+	// Restack all stacks, or with --stack only the current one. Restack
+	// narrates each move and closes with a summary of its own, so no header is
+	// needed here.
 	if opts.Restack || opts.All {
-		if err := Restack(c, RestackOpts{Branch: trunk, SkipBlocked: true}); err != nil {
-			return err
+		// From a stack branch, restack's default reach — the lineage down to
+		// trunk plus everything upstack — is exactly the stack. If cleanup
+		// deleted the branch we started on, the tops of what is left of the
+		// stack reach the same branches between them.
+		targets := []string{trunk}
+		if opts.Stack {
+			targets = []string{origBranch}
+			if !g.Has(origBranch) {
+				targets = stackTops(g, scope)
+			}
+		}
+		for _, target := range targets {
+			if err := Restack(c, RestackOpts{Branch: target, SkipBlocked: true}); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -199,6 +242,12 @@ func fastForwardTrunk(c *context.Context, remote, trunk string) error {
 // branches already answered "yes" to; it returns ErrSyncCancelled. Answering
 // "no" declines that one branch and moves on.
 func cleanMergedBranches(c *context.Context, g *graph.Graph, trunk string, confirm bool) ([]cleanedBranch, error) {
+	return cleanMergedBranchesIn(c, g, trunk, confirm, nil)
+}
+
+// cleanMergedBranchesIn is cleanMergedBranches limited to the branches in
+// only; nil means every tracked branch.
+func cleanMergedBranchesIn(c *context.Context, g *graph.Graph, trunk string, confirm bool, only map[string]bool) ([]cleanedBranch, error) {
 	// One batched lookup of exactly the tracked branches, instead of one
 	// `gh pr view` per branch. Best-effort: offline, or without gh, the view
 	// is empty and everything falls through to the local tests.
@@ -233,7 +282,7 @@ func cleanMergedBranches(c *context.Context, g *graph.Graph, trunk string, confi
 	// equivalence) know nothing of PRs and would still nominate it.
 	keep := map[string]bool{}
 	for name, b := range g.Branches {
-		if b.IsTrunk {
+		if b.IsTrunk || (only != nil && !only[name]) {
 			continue
 		}
 		open, unknown := forge.open[name], forge.openUnknown[name]
@@ -262,7 +311,7 @@ func cleanMergedBranches(c *context.Context, g *graph.Graph, trunk string, confi
 	// Sort for deterministic output and stable parent-before-child removal.
 	names := make([]string, 0, len(g.Branches))
 	for name, b := range g.Branches {
-		if !b.IsTrunk {
+		if !b.IsTrunk && (only == nil || only[name]) {
 			names = append(names, name)
 		}
 	}

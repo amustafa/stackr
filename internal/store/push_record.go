@@ -68,6 +68,20 @@ func (s *Store) PushRecordFor(remote, branch string) string {
 	return pr.Get(remote, branch)
 }
 
+// PushRecordTimeFor returns when the record for remote/branch was written, or
+// the zero time when there is no record or it carries no timestamp.
+func (s *Store) PushRecordTimeFor(remote, branch string) time.Time {
+	pr, err := s.ReadPushRecords()
+	if err != nil || pr.Remotes == nil {
+		return time.Time{}
+	}
+	at, err := time.Parse(time.RFC3339, pr.Remotes[remote][branch].UpdatedAt)
+	if err != nil {
+		return time.Time{}
+	}
+	return at
+}
+
 // SetPushRecord records that remote/branch now holds sha.
 //
 // Called by every operation that settles local against remote — not only

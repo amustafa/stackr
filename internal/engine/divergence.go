@@ -51,6 +51,11 @@ type Classification struct {
 	// RemoteOnly lists the remote commits with no local equivalent. Populated
 	// for DispNeedsDecision so remediation can cherry-pick exactly these.
 	RemoteOnly []string
+
+	// RemoteAdded is true when the remote still holds everything this clone
+	// left there and somebody only added commits on top. RemoteOnly then names
+	// the additions local lacks, and bringing them down settles the branch.
+	RemoteAdded bool
 }
 
 // maxUnmatchedCommits caps tier 2. Beyond this the branches have diverged so
@@ -98,11 +103,15 @@ func ClassifyBranch(c *context.Context, remote, branch string) (Classification, 
 	// Note this is exactly the shape a collaborator's "drop a commit and force
 	// push" also takes, and no content test can tell the two apart. Tier 0 can,
 	// so consult the Push Record before trusting the fast-forward.
+	left := lastLeftOnRemote(c, remote, branch)
+
 	if anc, err := c.Git.IsAncestor(remoteSHA, localSHA); err == nil && anc {
-		if rec := c.Store.PushRecordFor(remote, branch); rec != "" && rec != remoteSHA {
+		// A remote that only gained commits since we left it is no rewind, and
+		// local holds those commits by ancestry.
+		if left != "" && left != remoteSHA && !isAncestor(c, left, remoteSHA) {
 			res.Disposition = DispNeedsDecision
 			res.Reason = fmt.Sprintf("the remote was rewound: we last left %s there, it now holds %s",
-				abbrev(rec), abbrev(remoteSHA))
+				abbrev(left), abbrev(remoteSHA))
 			return res, nil
 		}
 		res.Disposition = DispPushPlain
@@ -119,27 +128,33 @@ func ClassifyBranch(c *context.Context, remote, branch string) (Classification, 
 
 	// ---- Ref Divergence from here on. Force would be required. ----
 
-	// Tier 0: the only sound test, with three outcomes.
+	// Tier 0: the only sound test, with four outcomes.
 	//
 	//   match    — the remote still holds what we left there, so everything on
 	//              it is ours and overwriting it loses nothing.
-	//   mismatch — somebody else wrote. Stop. The content tiers below CANNOT
-	//              clear this: if the collaborator's write dropped a commit and
-	//              our branch was independently restacked, their deletion sits
-	//              outside the merge base entirely, so the merge is a no-op and
-	//              every content test reports "safe" while force-pushing
-	//              resurrects the commit they removed. Absence of evidence is
-	//              not evidence of absence here.
+	//   added to — the remote descends from what we left there, so nothing of
+	//              ours was removed and what somebody else wrote is exactly the
+	//              commits on top. Each one is either already in our branch or
+	//              has to come down first.
+	//   mismatch — somebody else rewrote the remote. Stop. The content tiers
+	//              below CANNOT clear this: if the collaborator's write dropped
+	//              a commit and our branch was independently restacked, their
+	//              deletion sits outside the merge base entirely, so the merge
+	//              is a no-op and every content test reports "safe" while
+	//              force-pushing resurrects the commit they removed. Absence of
+	//              evidence is not evidence of absence here.
 	//   absent   — we have never pushed this branch from this clone, so we have
 	//              no claim either way; fall through to the heuristics.
-	switch rec := c.Store.PushRecordFor(remote, branch); {
-	case rec == remoteSHA && rec != "":
+	switch {
+	case left == remoteSHA:
 		res.Disposition = DispPushForce
 		return res, nil
-	case rec != "":
+	case left != "" && isAncestor(c, left, remoteSHA):
+		return classifyRemoteAdditions(c, res, branch, left, remoteSHA)
+	case left != "":
 		res.Disposition = DispNeedsDecision
 		res.Reason = fmt.Sprintf("somebody else pushed to this branch: we last left %s there, it now holds %s",
-			abbrev(rec), abbrev(remoteSHA))
+			abbrev(left), abbrev(remoteSHA))
 		res.RemoteOnly, _ = c.Git.RemoteOnlyCommits(branch, remoteRef)
 		return res, nil
 	}
@@ -242,4 +257,84 @@ func commitAlreadyContained(c *context.Context, branch, localTree, sha string) (
 		return false, fmt.Sprintf("remote commit %s is not contained in your branch", abbrev(sha))
 	}
 	return true, ""
+}
+
+// lastLeftOnRemote returns the commit this clone last left on remote/branch, or
+// "" when it has no evidence of ever writing there.
+//
+// Two local witnesses can say so: the Push Record, written by stackr, and the
+// remote-tracking ref's reflog, where git itself logs every push from this
+// clone. The reflog matters because a push made outside stackr — a raw
+// `git push`, an agent, another tool — never reaches the Push Record, and
+// without it stackr would call its own clone's push somebody else's.
+//
+// The later of the two wins. An older push must not be preferred: a remote that
+// descends from something we pushed long ago says nothing about what became of
+// our later pushes. A record with no timestamp is therefore never overruled by
+// a push with a different commit.
+func lastLeftOnRemote(c *context.Context, remote, branch string) string {
+	rec := c.Store.PushRecordFor(remote, branch)
+	push, ok := c.Git.LastOwnPush(remote, branch)
+	if !ok || push.SHA == rec {
+		return rec
+	}
+	if rec == "" {
+		return push.SHA
+	}
+	if at := c.Store.PushRecordTimeFor(remote, branch); !at.IsZero() && push.At.After(at) {
+		return push.SHA
+	}
+	return rec
+}
+
+func isAncestor(c *context.Context, ancestor, descendant string) bool {
+	anc, err := c.Git.IsAncestor(ancestor, descendant)
+	return err == nil && anc
+}
+
+// classifyRemoteAdditions settles a remote that holds everything we left on it
+// plus commits somebody added on top.
+//
+// Because the remote descends from left, the additions are the whole of what
+// was written there by anyone else. If our branch already carries each one,
+// forcing loses nothing. Otherwise they come down first.
+func classifyRemoteAdditions(c *context.Context, res Classification, branch, left, remoteSHA string) (Classification, error) {
+	res.Disposition = DispNeedsDecision
+	res.RemoteAdded = true
+
+	if !c.Git.SupportsMergeTreeWriteTree() {
+		res.Reason = "git is too old for `merge-tree --write-tree` (needs 2.38+) to check this safely"
+		return res, nil
+	}
+	added, err := c.Git.RevListBetween(left, remoteSHA)
+	if err != nil {
+		res.Reason = "could not enumerate the new remote commits: " + err.Error()
+		return res, nil
+	}
+	if len(added) > maxUnmatchedCommits {
+		res.Reason = fmt.Sprintf("%d new commits on the remote — too many to check", len(added))
+		res.RemoteOnly = added
+		return res, nil
+	}
+	localTree, err := c.Git.TreeOf(branch)
+	if err != nil {
+		return res, err
+	}
+
+	// From the first commit we lack onwards, take them all: a later commit may
+	// be a no-op on our branch only because the earlier one is missing, as a
+	// revert of it would be.
+	for i, sha := range added {
+		if contained, _ := commitAlreadyContained(c, branch, localTree, sha); contained {
+			continue
+		}
+		res.RemoteOnly = added[i:]
+		res.Reason = fmt.Sprintf("the remote has %s your branch does not contain",
+			plural(len(res.RemoteOnly), "new commit", "new commits"))
+		return res, nil
+	}
+
+	res.Disposition = DispPushForce
+	res.RemoteOnly = nil
+	return res, nil
 }

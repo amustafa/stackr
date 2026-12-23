@@ -284,8 +284,12 @@ sr commit -a -m "add validation" --context '{"key":"step-3","text":"Implementing
 ```
 --restack       Restack after syncing (default: true)
 --clean         Clean up merged branches without asking
+--update        Bring new remote commits into local branches without asking
+-s, --stack     Sync only the current branch's stack
 -a, --all       Sync all stacks
 ```
+
+When a remote branch holds commits somebody added on top of what this clone last pushed, `sr sync` asks whether to bring them into the local branch before it restacks. An unattended sync only reports them unless `--update` is passed. A remote that somebody rewrote is reported and left for `sr submit` to settle.
 
 ### Collaboration
 

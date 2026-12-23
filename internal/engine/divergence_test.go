@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/amustafa/stackr/internal/context"
 	"github.com/amustafa/stackr/internal/git"
+	"github.com/amustafa/stackr/internal/store"
 )
 
 // divEnv is a local clone wired to a bare remote, plus a second clone standing
@@ -69,6 +71,45 @@ func (e *divEnv) pushAndRecord(branch string) {
 	sha, _ := e.ctx.Git.RevParse("refs/remotes/origin/" + branch)
 	if err := e.ctx.Store.SetPushRecord("origin", branch, sha); err != nil {
 		e.t.Fatalf("SetPushRecord: %v", err)
+	}
+}
+
+// pushAsFreshClone publishes a branch and then forgets having done so: no Push
+// Record, and no push in the remote-tracking reflog. It leaves this clone with
+// no claim on the remote, which is what sends ClassifyBranch to the content
+// tiers.
+func (e *divEnv) pushAsFreshClone(branch string) {
+	e.t.Helper()
+	e.git(e.ctx.Git, "push", "-u", "origin", branch)
+	e.forgetOwnPushes(branch)
+}
+
+func (e *divEnv) forgetOwnPushes(branch string) {
+	e.t.Helper()
+	e.git(e.ctx.Git, "reflog", "expire", "--expire=all", "refs/remotes/origin/"+branch)
+}
+
+// backdatePushRecord rewrites when a Push Record was written. Records and
+// reflog entries carry one-second timestamps, so a test that pushes again
+// straight after recording needs the record moved into the past ("" removes
+// the timestamp altogether).
+func (e *divEnv) backdatePushRecord(branch, at string) {
+	e.t.Helper()
+	path := filepath.Join(e.ctx.Store.Root(), "push_records.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		e.t.Fatalf("read push records: %v", err)
+	}
+	var recs store.PushRecords
+	if err := json.Unmarshal(data, &recs); err != nil {
+		e.t.Fatalf("parse push records: %v", err)
+	}
+	entry := recs.Remotes["origin"][branch]
+	entry.UpdatedAt = at
+	recs.Remotes["origin"][branch] = entry
+	out, _ := json.MarshalIndent(&recs, "", "  ")
+	if err := os.WriteFile(path, out, 0o644); err != nil {
+		e.t.Fatalf("write push records: %v", err)
 	}
 }
 
@@ -141,7 +182,7 @@ func TestClassify_SquashIsLosslessWithoutPushRecord(t *testing.T) {
 	e.commit(e.ctx.Git, "f1.txt", "one\n", "c1")
 	e.commit(e.ctx.Git, "f2.txt", "two\n", "c2")
 	e.commit(e.ctx.Git, "f3.txt", "three\n", "c3")
-	e.git(e.ctx.Git, "push", "-u", "origin", "feat") // no Push Record: fresh-clone simulation
+	e.pushAsFreshClone("feat")
 
 	// Collapse the three commits into one.
 	e.git(e.ctx.Git, "reset", "--soft", "main")
@@ -155,7 +196,7 @@ func TestClassify_AbsorbIsLosslessWithoutPushRecord(t *testing.T) {
 	e.git(e.ctx.Git, "checkout", "-b", "feat")
 	e.commit(e.ctx.Git, "f1.txt", "one\n", "c1")
 	e.commit(e.ctx.Git, "f2.txt", "two\n", "c2")
-	e.git(e.ctx.Git, "push", "-u", "origin", "feat")
+	e.pushAsFreshClone("feat")
 
 	// Absorb a change into an earlier commit, touching a region that commit did
 	// not itself create. Patch-id equivalence breaks here; content containment
@@ -180,7 +221,7 @@ func TestClassify_SameRegionAmendIsAKnownFalsePositiveCuredByTier0(t *testing.T)
 	e.git(e.ctx.Git, "checkout", "-b", "feat")
 	e.commit(e.ctx.Git, "f1.txt", "one\n", "c1")
 	e.commit(e.ctx.Git, "f2.txt", "two\n", "c2")
-	e.git(e.ctx.Git, "push", "-u", "origin", "feat") // no Push Record
+	e.pushAsFreshClone("feat")
 
 	e.write(e.ctx.Git, "f2.txt", "two\nabsorbed\n")
 	e.git(e.ctx.Git, "add", "f2.txt")
@@ -204,7 +245,7 @@ func TestClassify_SplitIsLosslessWithoutPushRecord(t *testing.T) {
 	e.write(e.ctx.Git, "b.txt", "b\n")
 	e.git(e.ctx.Git, "add", "a.txt", "b.txt")
 	e.git(e.ctx.Git, "commit", "-m", "both at once")
-	e.git(e.ctx.Git, "push", "-u", "origin", "feat")
+	e.pushAsFreshClone("feat")
 
 	// Split that one commit into two, same end state.
 	e.git(e.ctx.Git, "reset", "--hard", "main")
@@ -224,7 +265,7 @@ func TestClassify_RestackOverAdjacentTrunkEditIsLossless(t *testing.T) {
 
 	e.git(e.ctx.Git, "checkout", "-b", "feat")
 	e.commit(e.ctx.Git, "shared.txt", "line1\nline2\nline3\nline4\nBRANCH\n", "branch edits the tail")
-	e.git(e.ctx.Git, "push", "-u", "origin", "feat")
+	e.pushAsFreshClone("feat")
 
 	// Trunk edits line1 — different hunk, but it lands in the branch commit's
 	// diff context.
@@ -267,7 +308,7 @@ func TestClassify_CollaboratorRevertStops(t *testing.T) {
 	e.git(e.ctx.Git, "checkout", "-b", "feat")
 	e.commit(e.ctx.Git, "f1.txt", "one\n", "c1")
 	e.commit(e.ctx.Git, "danger.txt", "risky\n", "c2 risky")
-	e.git(e.ctx.Git, "push", "-u", "origin", "feat")
+	e.pushAsFreshClone("feat")
 
 	// Collaborator reverts the risky commit.
 	e.git(e.collab, "fetch", "origin")
@@ -310,6 +351,7 @@ func TestClassify_CollaboratorDroppedCommitStops(t *testing.T) {
 	if err := e.ctx.Store.DeletePushRecordsForBranch("feat"); err != nil {
 		t.Fatal(err)
 	}
+	e.forgetOwnPushes("feat")
 	withoutRecord := e.classify("feat")
 	if withoutRecord.Disposition != DispPushPlain {
 		t.Fatalf("expected the content tiers to be fooled (DispPushPlain), got %v — "+
@@ -337,7 +379,7 @@ func TestClassify_UnrelatedHistoriesStops(t *testing.T) {
 	e := newDivEnv(t)
 	e.git(e.ctx.Git, "checkout", "-b", "feat")
 	e.commit(e.ctx.Git, "f1.txt", "one\n", "c1")
-	e.git(e.ctx.Git, "push", "-u", "origin", "feat")
+	e.pushAsFreshClone("feat")
 
 	// Replace the branch with a history that shares no ancestry at all.
 	e.git(e.ctx.Git, "checkout", "--orphan", "orphan-tmp")
@@ -407,4 +449,162 @@ func TestClassify_PushRecordMismatchIsNotClearableByContentTiers(t *testing.T) {
 	if !strings.Contains(got.Reason, "somebody else pushed") {
 		t.Errorf("reason = %q, want it to name the push-record mismatch", got.Reason)
 	}
+}
+
+// --- Pushes made outside stackr, and commits others add on top ----------------
+
+const longAgo = "2000-01-01T00:00:00Z"
+
+// rebaseOntoMovedTrunk rewrites feat's history the way a restack does, so the
+// refs genuinely diverge.
+func (e *divEnv) rebaseOntoMovedTrunk() {
+	e.t.Helper()
+	e.git(e.ctx.Git, "checkout", "main")
+	e.commit(e.ctx.Git, "trunk.txt", "moved\n", "trunk moves")
+	e.git(e.ctx.Git, "checkout", "feat")
+	e.git(e.ctx.Git, "rebase", "main")
+}
+
+// A raw `git push` never reaches the Push Record, but git logs it in the
+// remote-tracking reflog. What it left on the remote is ours all the same.
+func TestClassify_RawPushFromThisCloneIsOurs(t *testing.T) {
+	e := newDivEnv(t)
+	e.git(e.ctx.Git, "checkout", "-b", "feat")
+	e.commit(e.ctx.Git, "f1.txt", "one\n", "c1")
+	e.pushAndRecord("feat")
+	e.backdatePushRecord("feat", longAgo)
+
+	e.commit(e.ctx.Git, "f2.txt", "two\n", "c2")
+	e.git(e.ctx.Git, "push", "origin", "feat") // outside stackr: the record goes stale
+	e.rebaseOntoMovedTrunk()
+
+	e.wantDisposition(e.classify("feat"), DispPushForce)
+}
+
+func TestClassify_RawPushWithNoRecordAtAllIsOurs(t *testing.T) {
+	e := newDivEnv(t)
+	e.git(e.ctx.Git, "checkout", "-b", "feat")
+	e.commit(e.ctx.Git, "f1.txt", "one\n", "c1")
+	e.git(e.ctx.Git, "push", "-u", "origin", "feat")
+
+	// A same-region amend defeats the content tiers (see the known false
+	// positive above), so only the reflog can clear this.
+	e.write(e.ctx.Git, "f1.txt", "one\namended\n")
+	e.git(e.ctx.Git, "add", "f1.txt")
+	e.git(e.ctx.Git, "commit", "--amend", "--no-edit")
+
+	e.wantDisposition(e.classify("feat"), DispPushForce)
+}
+
+// An older push must not overrule a record with no timestamp: the remote
+// descending from something we pushed once says nothing about a later write.
+func TestClassify_UndatedRecordIsNotOverruledByThePushReflog(t *testing.T) {
+	e := newDivEnv(t)
+	e.git(e.ctx.Git, "checkout", "-b", "feat")
+	e.commit(e.ctx.Git, "f1.txt", "one\n", "c1")
+	e.pushAndRecord("feat")
+	e.backdatePushRecord("feat", "")
+
+	e.commit(e.ctx.Git, "f2.txt", "two\n", "c2")
+	e.git(e.ctx.Git, "push", "origin", "feat")
+	e.rebaseOntoMovedTrunk()
+
+	// The remote descends from the record, so this is read as commits added
+	// on top of it — never as wholly ours.
+	got := e.classify("feat")
+	if !got.RemoteAdded {
+		t.Fatalf("RemoteAdded = false (%v, %s), want the record to stay the reference point",
+			got.Disposition, got.Reason)
+	}
+}
+
+// collaboratorAdds has the collaborator push one commit on top of feat.
+func (e *divEnv) collaboratorAdds(file, msg string) string {
+	e.t.Helper()
+	e.git(e.collab, "fetch", "origin")
+	e.git(e.collab, "checkout", "-B", "feat", "origin/feat")
+	sha := e.commit(e.collab, file, "their work\n", msg)
+	e.git(e.collab, "push", "origin", "feat")
+	return sha
+}
+
+// Somebody added a commit on top of what we left, and our branch already
+// carries it. Nothing was removed and nothing is missing, so forcing is
+// lossless even though the remote is no longer what we pushed.
+func TestClassify_RemoteAdditionAlreadyInLocalIsLossless(t *testing.T) {
+	e := newDivEnv(t)
+	e.git(e.ctx.Git, "checkout", "-b", "feat")
+	e.commit(e.ctx.Git, "f1.txt", "one\n", "c1")
+	e.pushAndRecord("feat")
+
+	theirs := e.collaboratorAdds("theirs.txt", "collaborator commit")
+	e.git(e.ctx.Git, "fetch", "origin")
+	e.git(e.ctx.Git, "cherry-pick", theirs)
+	e.rebaseOntoMovedTrunk()
+
+	got := e.classify("feat")
+	e.wantDisposition(got, DispPushForce)
+	if got.RemoteSHA != theirs {
+		t.Errorf("lease pin = %s, want the remote tip we inspected %s", got.RemoteSHA, theirs)
+	}
+}
+
+func TestClassify_RemoteAdditionMissingLocallyNamesExactlyThoseCommits(t *testing.T) {
+	e := newDivEnv(t)
+	e.git(e.ctx.Git, "checkout", "-b", "feat")
+	e.commit(e.ctx.Git, "f1.txt", "one\n", "c1")
+	e.pushAndRecord("feat")
+
+	have := e.collaboratorAdds("have.txt", "we will pick this one")
+	e.git(e.ctx.Git, "fetch", "origin")
+	e.git(e.ctx.Git, "cherry-pick", have)
+	missing := e.collaboratorAdds("missing.txt", "we never saw this one")
+	e.rebaseOntoMovedTrunk()
+
+	got := e.classify("feat")
+	e.wantDisposition(got, DispNeedsDecision)
+	if !got.RemoteAdded {
+		t.Error("RemoteAdded = false, want the remote read as ours plus additions")
+	}
+	if len(got.RemoteOnly) != 1 || got.RemoteOnly[0] != missing {
+		t.Errorf("RemoteOnly = %v, want only %s", got.RemoteOnly, missing)
+	}
+}
+
+// A revert of a commit we lack replays as a no-op on its own. It still has to
+// come down with the commit it undoes, or we would keep what they took back.
+func TestClassify_RemoteAdditionsComeDownFromTheFirstMissingOne(t *testing.T) {
+	e := newDivEnv(t)
+	e.git(e.ctx.Git, "checkout", "-b", "feat")
+	e.commit(e.ctx.Git, "f1.txt", "one\n", "c1")
+	e.pushAndRecord("feat")
+
+	added := e.collaboratorAdds("theirs.txt", "collaborator commit")
+	e.git(e.collab, "revert", "--no-edit", "HEAD")
+	e.git(e.collab, "push", "origin", "feat")
+	reverted, _ := e.collab.RevParse("HEAD")
+	e.rebaseOntoMovedTrunk()
+
+	got := e.classify("feat")
+	e.wantDisposition(got, DispNeedsDecision)
+	if len(got.RemoteOnly) != 2 || got.RemoteOnly[0] != added || got.RemoteOnly[1] != reverted {
+		t.Errorf("RemoteOnly = %v, want [%s %s]", got.RemoteOnly, added, reverted)
+	}
+}
+
+// Pulling a collaborator's commit and building on it leaves the remote an
+// ancestor of local. The remote only grew since we left it, so this is a plain
+// push, not a rewind.
+func TestClassify_RemoteGrewAndLocalBuiltOnItIsAPlainPush(t *testing.T) {
+	e := newDivEnv(t)
+	e.git(e.ctx.Git, "checkout", "-b", "feat")
+	e.commit(e.ctx.Git, "f1.txt", "one\n", "c1")
+	e.pushAndRecord("feat")
+
+	e.collaboratorAdds("theirs.txt", "collaborator commit")
+	e.git(e.ctx.Git, "fetch", "origin")
+	e.git(e.ctx.Git, "merge", "--ff-only", "origin/feat")
+	e.commit(e.ctx.Git, "f2.txt", "two\n", "c2")
+
+	e.wantDisposition(e.classify("feat"), DispPushPlain)
 }

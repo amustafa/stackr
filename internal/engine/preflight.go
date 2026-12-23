@@ -213,6 +213,11 @@ func decideRemediation(c *context.Context, opts SubmitOpts, name string, class C
 	if opts.NoForce {
 		return "", fmt.Errorf("%s: %s (refusing to force with --no-force)", name, class.Reason)
 	}
+	if !c.Interactive && class.RemoteAdded {
+		return "", fmt.Errorf("%s: %s\n"+
+			"Nothing was pushed. Bring them down with `sr sync --stack --update`, then submit again.",
+			name, class.Reason)
+	}
 	if !c.Interactive {
 		return "", fmt.Errorf("%s: %s\n"+
 			"Nothing was pushed. Re-run interactively to resolve it, or pass --force to overwrite the remote.",
