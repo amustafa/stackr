@@ -174,7 +174,7 @@ sr context set approach "Using JWT for stateless auth" \
 | `sr create [name]` | `c` | Create a new branch on top of the current one |
 | `sr track [branch]` | `tr` | Start tracking an existing branch |
 | `sr untrack [branch]` | `utr` | Stop tracking a branch |
-| `sr delete [branch]` | `dl` | Delete a branch and reparent its children |
+| `sr delete [branch]` | `dl` | Delete a branch and reparent its children; offers to close its open pull request (`--close-pr` closes it without asking) |
 
 **`sr create` flags:**
 

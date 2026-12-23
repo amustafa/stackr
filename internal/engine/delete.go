@@ -16,6 +16,12 @@ type DeleteOpts struct {
 	Force     bool
 	Upstack   bool // Delete all upstack branches too
 	Downstack bool // Delete all downstack branches too
+
+	// ClosePR closes a deleted branch's open pull request without asking.
+	ClosePR bool
+	// ConfirmClosePR is asked, when ClosePR is unset, whether to close a
+	// deleted branch's open pull request. Nil leaves the pull request open.
+	ConfirmClosePR func(branch string, number int, title string) (bool, error)
 }
 
 // Delete removes a branch from the stack, reparenting children to its parent.
@@ -33,6 +39,11 @@ type DeleteOpts struct {
 // Force only discards changes in a worktree that is removed. A checkout that
 // survives the delete — the main checkout, or a linked worktree that steps
 // down onto a parent checked out nowhere else — keeps its uncommitted work.
+//
+// A deleted branch's open pull request is closed when opts.ClosePR is set or
+// opts.ConfirmClosePR agrees. The question is asked before anything is
+// deleted and the pull request is closed after. The remote branch is never
+// deleted: it can still be the base of the children's pull requests.
 func Delete(c *context.Context, opts DeleteOpts) (NavigateResult, error) {
 	var nav NavigateResult
 
@@ -64,6 +75,15 @@ func Delete(c *context.Context, opts DeleteOpts) (NavigateResult, error) {
 				targets = append(targets, b)
 			}
 		}
+	}
+
+	closing, err := openPRsToClose(c, targets, opts)
+	if err != nil {
+		return nav, err
+	}
+	var children []string
+	if !opts.Upstack {
+		children = g.ChildrenOf(name)
 	}
 
 	SaveUndoPoint(c, "delete", name)
@@ -130,14 +150,34 @@ func Delete(c *context.Context, opts DeleteOpts) (NavigateResult, error) {
 		}
 	}
 
+	// A pull request is closed only once its branch is gone, and then whatever
+	// else goes wrong: a failure part-way must not leave the pull request of a
+	// branch that was deleted open, nor close that of one that was not.
+	gone := map[string]bool{}
+	closeForDeleted := func() error {
+		var prs []openPR
+		for _, pr := range closing {
+			if gone[pr.Branch] {
+				prs = append(prs, pr)
+			}
+		}
+		return closePRs(c, prs)
+	}
+
 	// Delete leaves first so children are gone before their parents.
 	for i := len(targets) - 1; i >= 0; i-- {
 		b := targets[i]
-		if err := g.RemoveBranch(b); err != nil {
-			return nav, err
-		}
+		// Git first, then the graph: the graph must only ever lose a branch
+		// that is really gone. When a later branch cannot be deleted, the
+		// graph is saved as far as it got, so trying again starts from what
+		// is left instead of stopping on a branch that no longer exists.
 		if err := c.Git.DeleteBranch(b, opts.Force); err != nil {
-			return nav, fmt.Errorf("git branch delete failed: %w", err)
+			return nav, errors.Join(fmt.Errorf("git branch delete failed: %w", err),
+				c.Store.WriteGraph(g), closeForDeleted())
+		}
+		gone[b] = true
+		if err := g.RemoveBranch(b); err != nil {
+			return nav, errors.Join(err, c.Store.WriteGraph(g), closeForDeleted())
 		}
 		// Drop the Push Record too: a branch name that is later recreated must
 		// not inherit a claim on a remote it never wrote (ADR-0014).
@@ -152,7 +192,11 @@ func Delete(c *context.Context, opts DeleteOpts) (NavigateResult, error) {
 		}
 	}
 
-	return nav, c.Store.WriteGraph(g)
+	if err := c.Store.WriteGraph(g); err != nil {
+		return nav, errors.Join(err, closeForDeleted())
+	}
+	reportOrphanedPRBases(c, name, children)
+	return nav, closeForDeleted()
 }
 
 // removeWorktreeHolding removes the linked worktree that has branch checked

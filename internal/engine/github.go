@@ -111,6 +111,68 @@ func ghServerError(stderr string) bool {
 	return strings.Contains(stderr, "HTTP 5")
 }
 
+// prRef is how gh is told which pull request is meant: its URL when one is on
+// record, which names the repository as well, and otherwise its number in
+// whatever repository gh resolves for dir.
+func prRef(number int, url string) string {
+	if url != "" {
+		return url
+	}
+	return fmt.Sprint(number)
+}
+
+// ghPRByNumber reads one pull request. url, when known, pins the repository;
+// without it the pull request is looked up in the repository checked out at
+// dir.
+func ghPRByNumber(dir string, number int, url string) (*PRResult, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), ghTimeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, "gh", "pr", "view", prRef(number, url),
+		"--json", "number,url,state,title,isDraft")
+	cmd.Dir = dir
+	cmd.Env = append(cmd.Environ(), "GH_PROMPT_DISABLED=1")
+
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("gh pr view %d timed out after %s", number, ghTimeout)
+		}
+		return nil, fmt.Errorf("gh pr view %d failed: %s", number, strings.TrimSpace(stderr.String()))
+	}
+
+	var result PRResult
+	if err := json.Unmarshal(stdout.Bytes(), &result); err != nil {
+		return nil, fmt.Errorf("failed to parse gh output: %w", err)
+	}
+	return &result, nil
+}
+
+// ghClosePR closes a pull request and leaves its branch in place. url and dir
+// select it as for ghPRByNumber.
+func ghClosePR(dir string, number int, url string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), ghTimeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, "gh", "pr", "close", prRef(number, url))
+	cmd.Dir = dir
+	cmd.Env = append(cmd.Environ(), "GH_PROMPT_DISABLED=1")
+
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return fmt.Errorf("gh pr close %d timed out after %s", number, ghTimeout)
+		}
+		return fmt.Errorf("gh pr close %d failed: %s", number, strings.TrimSpace(stderr.String()))
+	}
+	return nil
+}
+
 // ghUpdatePRBase retargets an existing PR's base branch on GitHub.
 //
 // This is REST, not `gh pr edit --base`: that command's mutation also
