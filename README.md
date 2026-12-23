@@ -289,7 +289,13 @@ sr commit -a -m "add validation" --context '{"key":"step-3","text":"Implementing
 -a, --all       Sync all stacks
 ```
 
-When a remote branch holds commits somebody added on top of what this clone last pushed, `sr sync` asks whether to bring them into the local branch before it restacks. An unattended sync only reports them unless `--update` is passed. A remote that somebody rewrote is reported and left for `sr submit` to settle.
+When a remote branch holds commits somebody added on top of what this clone last pushed, `sr sync` asks whether to bring them into the local branch before it restacks. An unattended sync only reports them unless `--update` is passed. A remote that somebody rewrote is reported with what the difference amounts to: "same commits, different base", "2 new commits on the remote", and so on. At a terminal `sr sync` then asks what to do with it:
+
+- **Pull down changes** replays the commits only the remote has onto the local branch. It is offered when there are any.
+- **Overwrite local** makes the local branch exactly what the remote holds.
+- **Skip** leaves both as they are; the local branch is still restacked, and `sr submit` will ask.
+
+An unattended sync, or one run with `--update`, reports such a remote and leaves it alone.
 
 ### Collaboration
 

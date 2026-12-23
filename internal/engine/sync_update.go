@@ -70,19 +70,26 @@ type remoteNews struct {
 // is a reason when the remote differs in a way only the operator can settle —
 // somebody rewrote it — which sync reports and leaves alone.
 func findRemoteNews(c *context.Context, remote, branch string) (news *remoteNews, unsettled string, err error) {
-	class, err := ClassifyBranch(c, remote, branch)
+	news, unsettled, _, err = inspectRemote(c, remote, branch)
+	return news, unsettled, err
+}
+
+// inspectRemote is findRemoteNews that also hands back the classification it
+// was read from, for the caller that goes on to ask about an unsettled remote.
+func inspectRemote(c *context.Context, remote, branch string) (news *remoteNews, unsettled string, class Classification, err error) {
+	class, err = ClassifyBranch(c, remote, branch)
 	if err != nil {
-		return nil, "", err
+		return nil, "", class, err
 	}
 	if class.Disposition != DispNeedsDecision {
-		return nil, "", nil
+		return nil, "", class, nil
 	}
 
 	// A remote that no longer holds what we last left there was rewritten,
 	// even when it happens to sit ahead of local. That is never ours to adopt,
 	// and neither is one we cannot show was only added to.
 	if class.RemoteRewritten || class.EvidenceUnclear {
-		return nil, class.Reason, nil
+		return nil, class.Reason, class, nil
 	}
 
 	// Everything from here works on the two commits that were inspected, never
@@ -92,16 +99,16 @@ func findRemoteNews(c *context.Context, remote, branch string) (news *remoteNews
 	if isAncestor(c, class.LocalSHA, class.RemoteSHA) {
 		news.commits, err = c.Git.RevListBetween(class.LocalSHA, class.RemoteSHA)
 		if err != nil {
-			return nil, "", err
+			return nil, "", class, err
 		}
 		news.fastForward = true
-		return news, "", nil
+		return news, "", class, nil
 	}
 	if why := cannotReplay(c, class); why != "" {
-		return nil, why, nil
+		return nil, why, class, nil
 	}
 	news.commits = class.RemoteOnly
-	return news, "", nil
+	return news, "", class, nil
 }
 
 // cannotReplay says why sync cannot replay a diverged remote's additions onto
@@ -131,8 +138,9 @@ func cannotReplay(c *context.Context, class Classification) string {
 //
 // Asking mirrors the deletion prompts: an operator is asked per branch, update
 // set brings everything down unasked, and an unattended sync without it only
-// reports. Nothing here pushes, and a branch whose remote was rewritten is
-// never touched — that is a decision, and `sr submit` is where it is made.
+// reports. Nothing here pushes. A branch whose remote was rewritten is never
+// touched unasked: that is a decision, put to an operator who is there to
+// make it and otherwise left for `sr submit`.
 func updateFromRemote(c *context.Context, g *graph.Graph, cfg *store.Config, only map[string]bool, update bool) error {
 	for _, name := range g.UpstackTopo(g.TrunkName()) {
 		b := g.Branches[name]
@@ -149,7 +157,7 @@ func updateFromRemote(c *context.Context, g *graph.Graph, cfg *store.Config, onl
 			continue
 		}
 
-		news, unsettled, err := findRemoteNews(c, cfg.Remote, name)
+		news, unsettled, class, err := inspectRemote(c, cfg.Remote, name)
 		if err != nil {
 			return err
 		}
@@ -161,7 +169,28 @@ func updateFromRemote(c *context.Context, g *graph.Graph, cfg *store.Config, onl
 			continue
 		}
 		if unsettled != "" {
+			// Say what the difference amounts to, not only that there is one:
+			// the same commits on another base and a rewrite read alike above.
+			gap, measured := measureGap(c, g.TrunkName(), cfg.Remote, class)
+			if measured && c.Interactive && !update {
+				moved, err := decideUnsettledRemote(c, g, cfg, name, unsettled, class, gap)
+				if err != nil {
+					return err
+				}
+				if moved {
+					if rev, rerr := c.Git.RevParse(name); rerr == nil {
+						b.BranchRevision = rev
+					}
+					if err := c.Store.WriteGraph(g); err != nil {
+						return err
+					}
+				}
+				continue
+			}
 			if !c.Quiet {
+				if measured {
+					unsettled = fmt.Sprintf("%s (%s)", unsettled, gap)
+				}
 				fmt.Printf("%s: %s — left as it is; `sr submit` will ask what to do\n", name, unsettled)
 			}
 			continue
