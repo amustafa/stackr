@@ -306,3 +306,20 @@ func TestMergeBranchPRFields_StateRankIgnoresCase(t *testing.T) {
 		t.Errorf("State = %q, want CLOSED: the closure was lost", got)
 	}
 }
+
+// A branch name reused for a new pull request: the old one's closure must not
+// land on its successor.
+func TestMergeBranchPRFields_StateFollowsThePullRequestNumber(t *testing.T) {
+	base := &BranchPR{Number: 7, State: "CLOSED"}
+	local := &BranchPR{Number: 8, State: "OPEN"}
+	remote := &BranchPR{Number: 7, State: "CLOSED"}
+
+	got := mergeBranchPRFields(base, local, remote)
+	if got.Number != 8 || got.State != "OPEN" {
+		t.Errorf("merged = #%d %s, want #8 OPEN", got.Number, got.State)
+	}
+	got = mergeBranchPRFields(base, remote, local)
+	if got.Number != 8 || got.State != "OPEN" {
+		t.Errorf("sides swapped: merged = #%d %s, want #8 OPEN", got.Number, got.State)
+	}
+}

@@ -451,15 +451,24 @@ func mergeBranchPRFields(base, local, remote *BranchPR) *BranchPR {
 	merged.Title = mergeString(base.Title, local.Title, remote.Title)
 	merged.BaseBranch = mergeString(base.BaseBranch, local.BaseBranch, remote.BaseBranch)
 
-	// State only ever advances (open -> merged/closed), so the further-along
-	// side wins regardless of who changed it.
-	if prStateRank(remote.State) > prStateRank(local.State) {
+	merged.Number = mergeInt(base.Number, local.Number, remote.Number)
+
+	// A state belongs to its pull request. When the two sides name different
+	// ones — a branch name reused for a new pull request — the state comes
+	// with the number that won, or an old one's closure lands on its
+	// successor. For the same pull request, state only ever advances (open ->
+	// merged/closed), so the further-along side wins regardless of who
+	// changed it.
+	switch {
+	case local.Number != remote.Number && merged.Number == remote.Number:
 		merged.State = remote.State
-	} else {
+	case local.Number != remote.Number:
+		merged.State = local.State
+	case prStateRank(remote.State) > prStateRank(local.State):
+		merged.State = remote.State
+	default:
 		merged.State = local.State
 	}
-
-	merged.Number = mergeInt(base.Number, local.Number, remote.Number)
 	merged.Draft = mergeBool(base.Draft, local.Draft, remote.Draft)
 
 	// StackNumber is the one field where "both changed differently" cannot be

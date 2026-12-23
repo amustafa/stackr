@@ -20,11 +20,11 @@ func stubDeleteForge(t *testing.T, live map[int]*PRResult) *fakeDeleteForge {
 	t.Helper()
 	f := &fakeDeleteForge{live: live}
 	prevLookup, prevClose := deleteLookupPR, deleteClosePR
-	deleteLookupPR = func(_ string, number int) (*PRResult, error) {
+	deleteLookupPR = func(_ string, number int, _ string) (*PRResult, error) {
 		f.lookups = append(f.lookups, number)
 		return f.live[number], nil
 	}
-	deleteClosePR = func(_ string, number int) error {
+	deleteClosePR = func(_ string, number int, _ string) error {
 		f.closed = append(f.closed, number)
 		return nil
 	}
@@ -186,7 +186,7 @@ func TestDelete_BranchWithNoRecordedPullRequest_MakesNoLookup(t *testing.T) {
 func TestDelete_ClosePR_LookupFailureDeletesNothing(t *testing.T) {
 	c := repoWithSubmittedBranch(t)
 	stubDeleteForge(t, nil)
-	deleteLookupPR = func(string, int) (*PRResult, error) { return nil, errors.New("github is down") }
+	deleteLookupPR = func(string, int, string) (*PRResult, error) { return nil, errors.New("github is down") }
 
 	if _, err := Delete(c, DeleteOpts{Name: "a", Force: true, ClosePR: true}); err == nil {
 		t.Fatal("Delete succeeded although the pull request could not be checked")
@@ -201,7 +201,7 @@ func TestDelete_ClosePR_LookupFailureDeletesNothing(t *testing.T) {
 func TestDelete_LookupFailureWithoutClosePR_StillDeletes(t *testing.T) {
 	c := repoWithSubmittedBranch(t)
 	f := stubDeleteForge(t, nil)
-	deleteLookupPR = func(string, int) (*PRResult, error) { return nil, errors.New("github is down") }
+	deleteLookupPR = func(string, int, string) (*PRResult, error) { return nil, errors.New("github is down") }
 
 	if _, err := Delete(c, DeleteOpts{Name: "a", Force: true}); err != nil {
 		t.Fatalf("Delete: %v", err)
@@ -259,5 +259,14 @@ func TestDelete_Upstack_FailurePartWayClosesOnlyTheDeletedBranchesPRs(t *testing
 	}
 	if len(f.closed) != 1 || f.closed[0] != 8 {
 		t.Errorf("closed %v, want only #8, the pull request of the branch that was deleted", f.closed)
+	}
+	// The stored graph has to match git, or a second try would stop on b,
+	// which is no longer there to delete.
+	g, gerr := c.Store.ReadGraph()
+	if gerr != nil {
+		t.Fatal(gerr)
+	}
+	if g.Has("b") || !g.Has("a") {
+		t.Errorf("stored graph: b tracked=%v a tracked=%v, want only a", g.Has("b"), g.Has("a"))
 	}
 }

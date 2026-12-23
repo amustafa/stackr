@@ -111,12 +111,24 @@ func ghServerError(stderr string) bool {
 	return strings.Contains(stderr, "HTTP 5")
 }
 
-// ghPRByNumber reads one pull request of the repository checked out at dir.
-func ghPRByNumber(dir string, number int) (*PRResult, error) {
+// prRef is how gh is told which pull request is meant: its URL when one is on
+// record, which names the repository as well, and otherwise its number in
+// whatever repository gh resolves for dir.
+func prRef(number int, url string) string {
+	if url != "" {
+		return url
+	}
+	return fmt.Sprint(number)
+}
+
+// ghPRByNumber reads one pull request. url, when known, pins the repository;
+// without it the pull request is looked up in the repository checked out at
+// dir.
+func ghPRByNumber(dir string, number int, url string) (*PRResult, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), ghTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "gh", "pr", "view", fmt.Sprint(number),
+	cmd := exec.CommandContext(ctx, "gh", "pr", "view", prRef(number, url),
 		"--json", "number,url,state,title,isDraft")
 	cmd.Dir = dir
 	cmd.Env = append(cmd.Environ(), "GH_PROMPT_DISABLED=1")
@@ -139,13 +151,13 @@ func ghPRByNumber(dir string, number int) (*PRResult, error) {
 	return &result, nil
 }
 
-// ghClosePR closes a pull request of the repository checked out at dir and
-// leaves its branch in place.
-func ghClosePR(dir string, number int) error {
+// ghClosePR closes a pull request and leaves its branch in place. url and dir
+// select it as for ghPRByNumber.
+func ghClosePR(dir string, number int, url string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), ghTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "gh", "pr", "close", fmt.Sprint(number))
+	cmd := exec.CommandContext(ctx, "gh", "pr", "close", prRef(number, url))
 	cmd.Dir = dir
 	cmd.Env = append(cmd.Environ(), "GH_PROMPT_DISABLED=1")
 

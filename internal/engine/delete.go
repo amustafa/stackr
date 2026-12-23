@@ -167,13 +167,18 @@ func Delete(c *context.Context, opts DeleteOpts) (NavigateResult, error) {
 	// Delete leaves first so children are gone before their parents.
 	for i := len(targets) - 1; i >= 0; i-- {
 		b := targets[i]
-		if err := g.RemoveBranch(b); err != nil {
-			return nav, errors.Join(err, closeForDeleted())
-		}
+		// Git first, then the graph: the graph must only ever lose a branch
+		// that is really gone. When a later branch cannot be deleted, the
+		// graph is saved as far as it got, so trying again starts from what
+		// is left instead of stopping on a branch that no longer exists.
 		if err := c.Git.DeleteBranch(b, opts.Force); err != nil {
-			return nav, errors.Join(fmt.Errorf("git branch delete failed: %w", err), closeForDeleted())
+			return nav, errors.Join(fmt.Errorf("git branch delete failed: %w", err),
+				c.Store.WriteGraph(g), closeForDeleted())
 		}
 		gone[b] = true
+		if err := g.RemoveBranch(b); err != nil {
+			return nav, errors.Join(err, c.Store.WriteGraph(g), closeForDeleted())
+		}
 		// Drop the Push Record too: a branch name that is later recreated must
 		// not inherit a claim on a remote it never wrote (ADR-0014).
 		_ = c.Store.DeletePushRecordsForBranch(b)

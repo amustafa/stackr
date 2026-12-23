@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -20,6 +21,9 @@ type openPR struct {
 	Branch string
 	Number int
 	Title  string
+	// URL is the pull request as stackr recorded it at submit. It names the
+	// repository, so the close cannot land on the same number somewhere else.
+	URL string
 }
 
 // openPRsToClose returns the open pull requests of the branches about to be
@@ -55,7 +59,7 @@ func openPRsToClose(c *context.Context, targets []string, opts DeleteOpts) ([]op
 		if recorded == nil || recorded.Number == 0 {
 			continue
 		}
-		live, err := deleteLookupPR(c.Git.Dir, recorded.Number)
+		live, err := deleteLookupPR(c.Git.Dir, recorded.Number, recorded.URL)
 		if err != nil {
 			if opts.ClosePR {
 				return nil, fmt.Errorf("could not check PR #%d for %s, so nothing was deleted: %w", recorded.Number, b, err)
@@ -66,7 +70,7 @@ func openPRsToClose(c *context.Context, targets []string, opts DeleteOpts) ([]op
 		if live == nil || !strings.EqualFold(live.State, "open") {
 			continue
 		}
-		pr := openPR{Branch: b, Number: live.Number, Title: live.Title}
+		pr := openPR{Branch: b, Number: live.Number, Title: live.Title, URL: recorded.URL}
 		switch {
 		case opts.ClosePR:
 			closing = append(closing, pr)
@@ -92,7 +96,7 @@ func openPRsToClose(c *context.Context, targets []string, opts DeleteOpts) ([]op
 func closePRs(c *context.Context, prs []openPR) error {
 	var failed, unrecorded []string
 	for _, pr := range prs {
-		if err := deleteClosePR(c.Git.Dir, pr.Number); err != nil {
+		if err := deleteClosePR(c.Git.Dir, pr.Number, pr.URL); err != nil {
 			fmt.Fprintf(os.Stderr, "Could not close PR #%d for %s: %v\n", pr.Number, pr.Branch, err)
 			failed = append(failed, fmt.Sprintf("#%d", pr.Number))
 			continue
@@ -113,13 +117,15 @@ func closePRs(c *context.Context, prs []openPR) error {
 			unrecorded = append(unrecorded, fmt.Sprintf("#%d", pr.Number))
 		}
 	}
-	switch {
-	case len(failed) > 0:
-		return fmt.Errorf("the branch was deleted, but closing %s failed", strings.Join(failed, ", "))
-	case len(unrecorded) > 0:
-		return fmt.Errorf("%s closed on GitHub, but still recorded as open here", strings.Join(unrecorded, ", "))
+	var errs []error
+	if len(failed) > 0 {
+		errs = append(errs, fmt.Errorf("the branch was deleted, but closing %s failed; close it with `gh pr close`",
+			strings.Join(failed, ", ")))
 	}
-	return nil
+	if len(unrecorded) > 0 {
+		errs = append(errs, fmt.Errorf("%s closed on GitHub, but still recorded as open here", strings.Join(unrecorded, ", ")))
+	}
+	return errors.Join(errs...)
 }
 
 // reportOrphanedPRBases names the pull requests of the deleted branch's
