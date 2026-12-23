@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/amustafa/stackr/internal/context"
 	"github.com/amustafa/stackr/internal/git"
@@ -607,4 +608,48 @@ func TestClassify_RemoteGrewAndLocalBuiltOnItIsAPlainPush(t *testing.T) {
 	e.commit(e.ctx.Git, "f2.txt", "two\n", "c2")
 
 	e.wantDisposition(e.classify("feat"), DispPushPlain)
+}
+
+// The push reflog belongs to the remote-tracking ref and outlives the local
+// branch. A name that is deleted and reused must not inherit the earlier
+// branch's pushes: the remote still holds that branch's work, which the new
+// branch has never seen.
+func TestClassify_ReusedBranchNameDoesNotInheritEarlierPushes(t *testing.T) {
+	e := newDivEnv(t)
+	e.git(e.ctx.Git, "checkout", "-b", "feat")
+	e.commit(e.ctx.Git, "old.txt", "old\n", "the first feat")
+	e.git(e.ctx.Git, "push", "-u", "origin", "feat")
+
+	// Deleted with raw git, so nothing but the reflog's own dates can tell the
+	// two lifetimes apart. They are whole seconds.
+	e.git(e.ctx.Git, "checkout", "main")
+	e.git(e.ctx.Git, "branch", "-D", "feat")
+	time.Sleep(1100 * time.Millisecond)
+	e.git(e.ctx.Git, "checkout", "-b", "feat")
+	e.commit(e.ctx.Git, "new.txt", "new\n", "the second feat")
+
+	got := e.classify("feat")
+	e.wantDisposition(got, DispNeedsDecision)
+
+	// A push from the new branch is its own, and counts again.
+	e.git(e.ctx.Git, "push", "--force", "origin", "feat")
+	e.write(e.ctx.Git, "new.txt", "new\namended\n")
+	e.git(e.ctx.Git, "add", "new.txt")
+	e.git(e.ctx.Git, "commit", "--amend", "--no-edit")
+	e.wantDisposition(e.classify("feat"), DispPushForce)
+}
+
+// Deleting a branch through stackr drops the reflog evidence along with the
+// Push Record, so the name is clean at once, whatever the clock says.
+func TestDelete_ForgetsOwnPushesToTheBranch(t *testing.T) {
+	e := setupPreflightStack(t)
+	if _, ok := e.ctx.Git.LastOwnPush("origin", "c"); !ok {
+		t.Fatal("setup: c's push is not in the reflog")
+	}
+	if _, err := Delete(e.ctx, DeleteOpts{Name: "c", Force: true}); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if push, ok := e.ctx.Git.LastOwnPush("origin", "c"); ok {
+		t.Errorf("c's push %s is still in the reflog after the branch was deleted", push.SHA)
+	}
 }

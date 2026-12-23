@@ -54,7 +54,7 @@ Freezing protects a branch's **position**, not its commits. Naming a frozen bran
 _Avoid_: locked, pinned
 
 **Push Record**:
-The commit SHA a given clone believes it last left on a branch's remote ref, keyed by remote and branch. Local-only, never shared — its meaning is "*this* clone put that there", so a record travelling between clones would assert someone else's push as our own. Written by every operation that settles local against remote, not only by pushes. A push made outside stackr does not write it; git's `update by push` entry in the remote-tracking reflog stands in for it, and the later of the two is what the clone last left there.
+The commit SHA a given clone believes it last left on a branch's remote ref, keyed by remote and branch. Local-only, never shared — its meaning is "*this* clone put that there", so a record travelling between clones would assert someone else's push as our own. Written by every operation that settles local against remote, not only by pushes. A push this clone made outside stackr counts as its own too.
 _Avoid_: upstream, tracking ref (those are git's, and they move on fetch)
 
 ### Operations

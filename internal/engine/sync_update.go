@@ -74,18 +74,44 @@ func findRemoteNews(c *context.Context, remote, branch string) (news *remoteNews
 		return nil, "", nil
 	}
 
-	remoteRef := remote + "/" + branch
-	if isAncestor(c, branch, remoteRef) {
-		commits, err := c.Git.RevListBetween(branch, remoteRef)
+	// A remote that no longer holds what we last left there was rewritten,
+	// even when it happens to sit ahead of local. That is never ours to adopt.
+	if class.RemoteRewritten {
+		return nil, class.Reason, nil
+	}
+
+	// Everything from here works on class.RemoteSHA, the commit that was
+	// inspected, never on the remote-tracking ref: a fetch from another
+	// worktree may move the ref while the operator is still reading the prompt.
+	if isAncestor(c, branch, class.RemoteSHA) {
+		commits, err := c.Git.RevListBetween(branch, class.RemoteSHA)
 		if err != nil {
 			return nil, "", err
 		}
 		return &remoteNews{commits: commits, fastForward: true, remoteSHA: class.RemoteSHA}, "", nil
 	}
-	if class.RemoteAdded && len(class.RemoteOnly) > 0 && len(class.RemoteOnly) <= maxUnmatchedCommits {
-		return &remoteNews{commits: class.RemoteOnly, remoteSHA: class.RemoteSHA}, "", nil
+	if why := cannotReplay(c, class); why != "" {
+		return nil, why, nil
 	}
-	return nil, class.Reason, nil
+	return &remoteNews{commits: class.RemoteOnly, remoteSHA: class.RemoteSHA}, "", nil
+}
+
+// cannotReplay says why sync cannot replay a diverged remote's additions onto
+// the local branch, or "" when it can. `sr submit` uses the same answer to
+// decide whether sending the operator to `sr sync --update` would help.
+func cannotReplay(c *context.Context, class Classification) string {
+	if !class.RemoteAdded || len(class.RemoteOnly) == 0 || len(class.RemoteOnly) > maxUnmatchedCommits {
+		return class.Reason
+	}
+	// A merge commit cannot be replayed as one commit, and replaying what it
+	// merged commit by commit would bring the same changes in twice.
+	for _, sha := range class.RemoteOnly {
+		if c.Git.IsMergeCommit(sha) {
+			return fmt.Sprintf("%s, one of them a merge (%s), which cannot be replayed onto your branch",
+				class.Reason, abbrev(sha))
+		}
+	}
+	return ""
 }
 
 // updateFromRemote offers to bring down commits that others pushed onto our
@@ -109,6 +135,13 @@ func updateFromRemote(c *context.Context, g *graph.Graph, cfg *store.Config, onl
 		if err != nil {
 			return err
 		}
+		// A frozen branch is not moved by a sweep; say what was passed over.
+		if b.Frozen {
+			if !c.Quiet && (news != nil || unsettled != "") {
+				fmt.Printf("%s: frozen — its remote has changed, left as it is\n", name)
+			}
+			continue
+		}
 		if unsettled != "" {
 			if !c.Quiet {
 				fmt.Printf("%s: %s — left as it is; `sr submit` will ask what to do\n", name, unsettled)
@@ -126,7 +159,7 @@ func updateFromRemote(c *context.Context, g *graph.Graph, cfg *store.Config, onl
 		case c.Interactive:
 			ok, err := confirmUpdate(fmt.Sprintf("%s:\n%s\nUpdate %s?", summary, subjectLines(c, news.commits), name))
 			if errors.Is(err, ui.ErrInterrupted) {
-				return ErrSyncCancelled
+				return ErrSyncUpdateCancelled
 			}
 			if err != nil || !ok {
 				continue
@@ -138,6 +171,12 @@ func updateFromRemote(c *context.Context, g *graph.Graph, cfg *store.Config, onl
 			continue
 		}
 
+		// Children built on this branch's current tip must keep that tip as
+		// their base, or the restack that follows would take an older recorded
+		// base and replay this branch's own commits into them.
+		if tip, terr := c.Git.RevParse(name); terr == nil {
+			pinChildBases(c, g, name, tip)
+		}
 		if note := applyRemoteNews(c, cfg.Remote, name, news); note != "" {
 			if !c.Quiet {
 				fmt.Printf("%s: not updated — %s\n", name, note)
@@ -181,19 +220,25 @@ func subjectLines(c *context.Context, commits []string) string {
 // fast-forwarded by moving its ref; replaying onto it needs a working tree, so
 // that case borrows this one and puts it back.
 func applyRemoteNews(c *context.Context, remote, name string, news *remoteNews) string {
-	remoteRef := remote + "/" + name
 	runner := *c.Git
 	borrowed := ""
+
+	before, err := c.Git.RevParse(name)
+	if err != nil {
+		return fmt.Sprintf("could not resolve it (%v)", err)
+	}
 
 	wtPath, _ := c.Git.WorktreeForBranch(name)
 	switch {
 	case wtPath != "":
 		runner.Dir = wtPath
 	case news.fastForward:
-		if err := c.Git.RunGit("fetch", "--quiet", ".", "refs/remotes/"+remoteRef+":refs/heads/"+name); err != nil {
+		// Compare-and-swap from the tip that was inspected to the remote
+		// commit that was inspected: nothing else can slip in.
+		if err := c.Git.UpdateRef("refs/heads/"+name, news.remoteSHA, before); err != nil {
 			return fmt.Sprintf("could not fast-forward it (%v)", err)
 		}
-		_ = c.Store.SetPushRecord(remote, name, news.remoteSHA)
+		recordAdopted(c, remote, name, news.remoteSHA)
 		return ""
 	default:
 		cur, err := c.Git.CurrentBranch()
@@ -209,7 +254,11 @@ func applyRemoteNews(c *context.Context, remote, name string, news *remoteNews) 
 		borrowed = cur
 	}
 	if borrowed != "" {
-		defer func() { _ = c.Git.CheckoutQuiet(borrowed) }()
+		defer func() {
+			if err := c.Git.CheckoutQuiet(borrowed); err != nil && !c.Quiet {
+				fmt.Printf("Could not return this worktree to %s (%v); it is on %s\n", borrowed, err, name)
+			}
+		}()
 	}
 
 	if dirty, err := runner.HasUncommittedChanges(); err != nil || dirty {
@@ -217,21 +266,43 @@ func applyRemoteNews(c *context.Context, remote, name string, news *remoteNews) 
 	}
 
 	if news.fastForward {
-		if err := runner.RunGit("merge", "--quiet", "--ff-only", remoteRef); err != nil {
+		if err := runner.RunGit("merge", "--quiet", "--ff-only", news.remoteSHA); err != nil {
 			return fmt.Sprintf("could not fast-forward it (%v)", err)
 		}
 		// Local now holds exactly what the remote holds, and we accept it as
 		// ours — a Push Record write even though nothing was pushed (ADR-0014).
-		_ = c.Store.SetPushRecord(remote, name, news.remoteSHA)
+		recordAdopted(c, remote, name, news.remoteSHA)
 		return ""
 	}
 
 	if err := runner.CherryPick(news.commits...); err != nil {
-		if gitpkg.IsMergeConflict(err) || runner.IsCherryPickInProgress() {
-			_ = runner.CherryPickAbort()
+		// A replay can stop part-way without a conflict — on a commit git
+		// refuses outright — leaving the earlier commits applied and the
+		// sequencer open. Whatever stopped it, put the branch back: the
+		// worktree was clean when this started, so nothing of the operator's
+		// is in the way of a hard reset.
+		_ = runner.CherryPickAbort()
+		_, _, _ = runner.RunGitCaptureAll("cherry-pick", "--quit")
+		if now, rerr := runner.RevParse("HEAD"); rerr != nil || now != before {
+			_ = runner.ResetHard(before)
+		}
+		if now, rerr := c.Git.RevParse(name); rerr != nil || now != before {
+			return fmt.Sprintf("replaying the new commits failed (%v) and the branch could not be put back to %s; check it before going on",
+				err, abbrev(before))
+		}
+		if gitpkg.IsMergeConflict(err) {
 			return "the new commits conflict with it; bring them in by hand"
 		}
 		return fmt.Sprintf("could not replay the new commits (%v)", err)
 	}
 	return ""
+}
+
+// recordAdopted writes the Push Record for a remote commit the local branch
+// now equals. A failed write is said out loud: the old record would make the
+// next sync or submit read this remote as somebody else's.
+func recordAdopted(c *context.Context, remote, name, sha string) {
+	if err := c.Store.SetPushRecord(remote, name, sha); err != nil && !c.Quiet {
+		fmt.Printf("%s: updated, but the push record could not be written (%v); `sr submit` may ask about this remote\n", name, err)
+	}
 }

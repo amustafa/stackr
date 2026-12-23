@@ -41,6 +41,48 @@ func (r *Runner) LastOwnPush(remote, branch string) (push OwnPush, ok bool) {
 	return OwnPush{}, false
 }
 
+// BranchReflogStart returns the time of the oldest entry in a local branch's
+// reflog — in practice, when this branch was created under that name. Git
+// deletes the reflog with the branch, so a name that was deleted and reused
+// starts again from the reuse. ok is false when there is no reflog to read.
+func (r *Runner) BranchReflogStart(branch string) (start time.Time, ok bool) {
+	out, err := r.RunGitCapture("log", "-g", "--date=unix", "--format=%gd", "refs/heads/"+branch)
+	if err != nil {
+		return time.Time{}, false
+	}
+	lines := nonEmptyLines(out)
+	if len(lines) == 0 {
+		return time.Time{}, false
+	}
+	return reflogSelectorTime(lines[len(lines)-1])
+}
+
+// ForgetOwnPushes drops the record git keeps of this clone's pushes to branch
+// on every remote, by emptying the remote-tracking refs' reflogs. Called when a
+// branch is deleted, so the name carries no claim into a later life.
+func (r *Runner) ForgetOwnPushes(branch string) {
+	remotes, err := r.RunGitCapture("remote")
+	if err != nil {
+		return
+	}
+	for _, remote := range strings.Fields(remotes) {
+		ref := "refs/remotes/" + remote + "/" + branch
+		if _, _, err := r.RunGitCaptureAll("show-ref", "--verify", "--quiet", ref); err != nil {
+			continue
+		}
+		_, _, _ = r.RunGitCaptureAll("reflog", "expire", "--expire=all", ref)
+	}
+}
+
+// IsMergeCommit reports whether sha has more than one parent.
+func (r *Runner) IsMergeCommit(sha string) bool {
+	out, err := r.RunGitCapture("rev-list", "--parents", "-n", "1", sha)
+	if err != nil {
+		return false
+	}
+	return len(strings.Fields(out)) > 2
+}
+
 // reflogSelectorTime reads the time out of a `ref@{<unix seconds>}` selector.
 func reflogSelectorTime(selector string) (time.Time, bool) {
 	open := strings.LastIndex(selector, "@{")

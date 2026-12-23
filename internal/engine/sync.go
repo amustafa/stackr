@@ -117,6 +117,10 @@ func Sync(c *context.Context, opts SyncOpts) error {
 		// trunk plus everything upstack — is exactly the stack. If cleanup
 		// deleted the branch we started on, the tops of what is left of the
 		// stack reach the same branches between them.
+		//
+		// Within holds every one of those restacks to the stack as it was
+		// when sync started: a surviving ancestor may have other children,
+		// and they were never part of what was asked for.
 		targets := []string{trunk}
 		if opts.Stack {
 			targets = []string{origBranch}
@@ -125,7 +129,7 @@ func Sync(c *context.Context, opts SyncOpts) error {
 			}
 		}
 		for _, target := range targets {
-			if err := Restack(c, RestackOpts{Branch: target, SkipBlocked: true}); err != nil {
+			if err := Restack(c, RestackOpts{Branch: target, SkipBlocked: true, Within: scope}); err != nil {
 				return err
 			}
 		}
@@ -531,6 +535,7 @@ func cleanMergedBranchesIn(c *context.Context, g *graph.Graph, trunk string, con
 		// A recreated branch of the same name must start with no claim on the
 		// remote (ADR-0014).
 		_ = c.Store.DeletePushRecordsForBranch(name)
+		c.Git.ForgetOwnPushes(name)
 		done := cleanedBranch{Name: name, Reason: reason}
 		if prInfo != nil {
 			if pr := prInfo.Branches[name]; pr != nil {
@@ -553,6 +558,11 @@ func cleanMergedBranchesIn(c *context.Context, g *graph.Graph, trunk string, con
 // ErrSyncCancelled is returned when the operator interrupts sync's deletion
 // prompts.
 var ErrSyncCancelled = errors.New("sync cancelled — no branches were deleted and nothing was restacked")
+
+// ErrSyncUpdateCancelled is returned when the operator interrupts a prompt
+// about bringing remote commits down. Cleanup has already run by then, so it
+// promises nothing about deletions: only that sync went no further.
+var ErrSyncUpdateCancelled = errors.New("sync cancelled — branches already deleted or updated stay that way; nothing was restacked")
 
 // cleanedBranch is a branch sync deleted, with the evidence that justified it.
 type cleanedBranch struct {

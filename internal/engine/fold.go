@@ -181,6 +181,7 @@ func Fold(c *context.Context, opts FoldOpts) error {
 	// have written (ADR-0014); the survivor's record still describes what
 	// this clone last pushed under that name.
 	_ = c.Store.DeletePushRecordsForBranch(removed)
+	c.Git.ForgetOwnPushes(removed)
 
 	if err := c.Store.WriteGraph(g); err != nil {
 		return err

@@ -56,6 +56,11 @@ type Classification struct {
 	// left there and somebody only added commits on top. RemoteOnly then names
 	// the additions local lacks, and bringing them down settles the branch.
 	RemoteAdded bool
+
+	// RemoteRewritten is set when the remote no longer holds what this clone
+	// last left there: somebody else replaced it, whatever shape the result
+	// has. Sync never brings such a remote down by itself.
+	RemoteRewritten bool
 }
 
 // maxUnmatchedCommits caps tier 2. Beyond this the branches have diverged so
@@ -123,6 +128,14 @@ func ClassifyBranch(c *context.Context, remote, branch string) (Classification, 
 	if anc, err := c.Git.IsAncestor(localSHA, remoteSHA); err == nil && anc {
 		res.Disposition = DispNeedsDecision
 		res.Reason = "the remote is ahead of your local branch"
+		// Ahead of local is not the same as only added to: if the remote no
+		// longer holds what we last left there, somebody rewrote it, and it
+		// merely happens to descend from where local now stands.
+		if left != "" && left != remoteSHA && !isAncestor(c, left, remoteSHA) {
+			res.RemoteRewritten = true
+			res.Reason = fmt.Sprintf("somebody else rewrote this branch: we last left %s there, it now holds %s",
+				abbrev(left), abbrev(remoteSHA))
+		}
 		return res, nil
 	}
 
@@ -153,6 +166,7 @@ func ClassifyBranch(c *context.Context, remote, branch string) (Classification, 
 		return classifyRemoteAdditions(c, res, branch, left, remoteSHA)
 	case left != "":
 		res.Disposition = DispNeedsDecision
+		res.RemoteRewritten = true
 		res.Reason = fmt.Sprintf("somebody else pushed to this branch: we last left %s there, it now holds %s",
 			abbrev(left), abbrev(remoteSHA))
 		res.RemoteOnly, _ = c.Git.RemoteOnlyCommits(branch, remoteRef)
@@ -272,10 +286,20 @@ func commitAlreadyContained(c *context.Context, branch, localTree, sha string) (
 // descends from something we pushed long ago says nothing about what became of
 // our later pushes. A record with no timestamp is therefore never overruled by
 // a push with a different commit.
+//
+// A push from before the local branch existed is not this branch's push.
 func lastLeftOnRemote(c *context.Context, remote, branch string) string {
 	rec := c.Store.PushRecordFor(remote, branch)
 	push, ok := c.Git.LastOwnPush(remote, branch)
 	if !ok || push.SHA == rec {
+		return rec
+	}
+	// The reflog belongs to the remote-tracking ref and outlives the local
+	// branch, so a name that was deleted and reused would inherit the pushes
+	// of the branch that had it before — the claim deleting a branch exists to
+	// drop. Only a push made since this branch came to be counts. With no way
+	// to tell when that was, the push is not evidence.
+	if born, known := c.Git.BranchReflogStart(branch); !known || push.At.Before(born) {
 		return rec
 	}
 	if rec == "" {

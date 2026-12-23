@@ -213,7 +213,7 @@ func decideRemediation(c *context.Context, opts SubmitOpts, name string, class C
 	if opts.NoForce {
 		return "", fmt.Errorf("%s: %s (refusing to force with --no-force)", name, class.Reason)
 	}
-	if !c.Interactive && class.RemoteAdded {
+	if !c.Interactive && class.RemoteAdded && cannotReplay(c, class) == "" {
 		return "", fmt.Errorf("%s: %s\n"+
 			"Nothing was pushed. Bring them down with `sr sync --stack --update`, then submit again.",
 			name, class.Reason)
