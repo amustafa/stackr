@@ -113,3 +113,49 @@ func TestRemediationOptions_FollowWhatTheRemoteHolds(t *testing.T) {
 		t.Errorf("new commits on the remote: options = %q, want both merges", added)
 	}
 }
+
+// answerRemediation stubs submit's question and records what was asked.
+func answerRemediation(t *testing.T, answer string) *[]remoteAsk {
+	t.Helper()
+	var asked []remoteAsk
+	orig := selectRemediation
+	selectRemediation = func(title string, options []string) (string, error) {
+		asked = append(asked, remoteAsk{title, options})
+		return answer, nil
+	}
+	t.Cleanup(func() { selectRemediation = orig })
+	return &asked
+}
+
+// Where only the base differs, submit asks about the base, and each answer
+// maps onto the action that carries it out.
+func TestDecideRemediation_SameCommitsAsksAboutTheBase(t *testing.T) {
+	e := setupPreflightStack(t)
+	e.collabRecommitsA()
+	e.collabForcePushesA()
+	class := e.classify("a")
+	gap, ok := measureGap(e.ctx, "main", "origin", class)
+	if !ok || !gap.sameCommits() {
+		t.Fatalf("setup: gap = %+v, want the same commits on both sides", gap)
+	}
+	e.ctx.Interactive = true
+
+	for answer, want := range map[string]string{
+		optKeepLocalBase:  optOverwriteRemote,
+		optTakeRemoteBase: optOverwriteLocal,
+		optStop:           optStop,
+	} {
+		asked := answerRemediation(t, answer)
+		got, err := decideRemediation(e.ctx, SubmitOpts{}, "a", class, false, &gap)
+		if err != nil || got != want {
+			t.Errorf("answer %q: action = %q, %v; want %q", answer, got, err, want)
+		}
+		ask := (*asked)[0]
+		if !strings.Contains(ask.title, "same commits on a different base") {
+			t.Errorf("title does not say what differs:\n%s", ask.title)
+		}
+		if contains(ask.options, optOverwriteLocal) || contains(ask.options, optOverwriteRemote) || contains(ask.options, optMergeSquash) {
+			t.Errorf("options = %q, want only the choices about the base", ask.options)
+		}
+	}
+}

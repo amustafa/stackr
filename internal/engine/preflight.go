@@ -51,6 +51,12 @@ const (
 	optMergeCherryPick = "Merge — cherry-pick   (replay their commits individually)"
 	optOverwriteLocal  = "Overwrite local       (discard your commits on this branch)"
 	optOverwriteRemote = "Overwrite remote      (push yours anyway, their commits are lost)"
+
+	// The two below are offered in place of the overwrites when both sides
+	// hold the same commits and only the base differs. They do what the
+	// overwrites do; nothing is discarded by either, and they say so.
+	optKeepLocalBase  = "Keep local base       (push your branch as it is; the remote takes your base)"
+	optTakeRemoteBase = "Take remote base      (move your branch to the remote's, then restack what is above it)"
 )
 
 // Preflight settles every branch in the push set against its remote before
@@ -244,6 +250,20 @@ func decideRemediation(c *context.Context, opts SubmitOpts, name string, class C
 	}
 
 	title := fmt.Sprintf("%s: %s", name, class.Reason)
+	if gap != nil && gap.sameCommits() {
+		// Nothing differs but the base, so nothing can be lost either way.
+		// Ask that question, in those words, not the one about whose commits
+		// to throw away.
+		title = fmt.Sprintf("%s: the remote has the same commits on a different base\n(%s)", name, class.Reason)
+		choice, err := selectRemediation(title, []string{optKeepLocalBase, optTakeRemoteBase, optStop})
+		switch choice {
+		case optKeepLocalBase:
+			return optOverwriteRemote, err
+		case optTakeRemoteBase:
+			return optOverwriteLocal, err
+		}
+		return choice, err
+	}
 	if gap != nil {
 		title = fmt.Sprintf("%s\n%s", title, *gap)
 		if len(class.RemoteOnly) > 0 {
