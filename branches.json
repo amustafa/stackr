@@ -3,8 +3,8 @@
   "branches": {
     "feat/delete-closes-pr": {
       "parentBranchName": "main",
-      "parentBranchRevision": "25ae2e6284bde458866053341042381967fc6f77",
-      "branchRevision": "e78d36028a5f8480d16d4667ff80b84e0fd9ee72",
+      "parentBranchRevision": "7e47a3fe1a043095d47b4666de3075c1986f4fa4",
+      "branchRevision": "cbf04c90f7ba68747454d9905c75487a2435d951",
       "children": []
     },
     "main": {
