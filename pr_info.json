@@ -204,7 +204,7 @@
     "feat/own-push-evidence-and-sync-update": {
       "number": 72,
       "title": "feat(sync): recognise this clone's own raw pushes, and bring new remote commits down",
-      "state": "OPEN",
+      "state": "MERGED",
       "url": "https://github.com/amustafa/stackr/pull/72",
       "baseBranch": "main"
     },
@@ -246,7 +246,7 @@
     "fix-sync-untracked-local-branch": {
       "number": 74,
       "title": "fix(sync): pass over a tracked branch that has no local ref",
-      "state": "OPEN",
+      "state": "MERGED",
       "url": "https://github.com/amustafa/stackr/pull/74",
       "baseBranch": "main"
     },
