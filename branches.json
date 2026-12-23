@@ -7,24 +7,10 @@
       "branchRevision": "e78d36028a5f8480d16d4667ff80b84e0fd9ee72",
       "children": []
     },
-    "feat/own-push-evidence-and-sync-update": {
-      "parentBranchName": "main",
-      "parentBranchRevision": "9b76e4c4af1cb03182a68bc08a36e3419d1c8783",
-      "branchRevision": "3b8a21cb842a740db088f3338d9d78bdc012d659",
-      "children": []
-    },
-    "fix-sync-untracked-local-branch": {
-      "parentBranchName": "main",
-      "parentBranchRevision": "25ae2e6284bde458866053341042381967fc6f77",
-      "branchRevision": "01f9a53552bc25f4538880536346099c88545615",
-      "children": []
-    },
     "main": {
-      "branchRevision": "9b76e4c4af1cb03182a68bc08a36e3419d1c8783",
+      "branchRevision": "7e47a3fe1a043095d47b4666de3075c1986f4fa4",
       "children": [
-        "feat/own-push-evidence-and-sync-update",
-        "feat/delete-closes-pr",
-        "fix-sync-untracked-local-branch"
+        "feat/delete-closes-pr"
       ],
       "isTrunk": true
     }
