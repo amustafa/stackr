@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"reflect"
 
 	"github.com/amustafa/stackr/internal/context"
 )
@@ -39,6 +40,11 @@ type Classification struct {
 	Branch      string
 	Disposition Disposition
 
+	// LocalSHA is the commit the local branch held when we looked. The verdict
+	// is about this commit and no other: whoever acts on it must check the
+	// branch still stands here.
+	LocalSHA string
+
 	// RemoteSHA is the commit the remote held when we looked. It pins the push
 	// lease, so it must be the value we actually reasoned about — not whatever
 	// the remote-tracking ref says at push time. Empty when the remote ref is
@@ -61,6 +67,11 @@ type Classification struct {
 	// last left there: somebody else replaced it, whatever shape the result
 	// has. Sync never brings such a remote down by itself.
 	RemoteRewritten bool
+
+	// EvidenceUnclear is set when this clone's own records cannot say which of
+	// two commits it last left on the remote, and the answer changes the
+	// verdict. Sync never brings such a remote down by itself.
+	EvidenceUnclear bool
 }
 
 // maxUnmatchedCommits caps tier 2. Beyond this the branches have diverged so
@@ -76,12 +87,53 @@ const maxUnmatchedCommits = 50
 // condition resolves to DispNeedsDecision — being wrong in the direction of
 // asking is free, being wrong in the direction of forcing is not. See ADR-0014.
 func ClassifyBranch(c *context.Context, remote, branch string) (Classification, error) {
+	left, alt, unclear := lastLeftOnRemote(c, remote, branch)
+	res, err := classifyAgainst(c, remote, branch, left)
+	if err != nil || !unclear {
+		return res, err
+	}
+
+	// Two commits could each be what we last left there. Whichever it really
+	// was, its verdict is one of these two, so a verdict they share stands.
+	other, err := classifyAgainst(c, remote, branch, alt)
+	if err != nil {
+		return res, err
+	}
+	sameLook := res.LocalSHA == other.LocalSHA && res.RemoteSHA == other.RemoteSHA
+	if sameLook && res.Disposition == other.Disposition && res.Disposition != DispNeedsDecision {
+		return res, nil
+	}
+	if reflect.DeepEqual(res, other) {
+		return res, nil
+	}
+
+	was := "nothing"
+	if left != "" {
+		was = abbrev(left)
+	}
+	unsure := Classification{
+		Branch:          branch,
+		Disposition:     DispNeedsDecision,
+		LocalSHA:        res.LocalSHA,
+		RemoteSHA:       res.RemoteSHA,
+		EvidenceUnclear: true,
+		Reason: fmt.Sprintf("this clone's records do not settle whether it last left %s or %s on the remote, which now holds %s",
+			was, abbrev(alt), abbrev(res.RemoteSHA)),
+	}
+	unsure.RemoteOnly, _ = c.Git.RemoteOnlyCommits(branch, remote+"/"+branch)
+	return unsure, nil
+}
+
+// classifyAgainst is ClassifyBranch given what this clone last left on the
+// remote; "" when it has no claim.
+func classifyAgainst(c *context.Context, remote, branch, left string) (Classification, error) {
 	res := Classification{Branch: branch}
 
 	localSHA, err := c.Git.RevParse(branch)
 	if err != nil {
 		return res, fmt.Errorf("cannot resolve %s: %w", branch, err)
 	}
+	res.LocalSHA = localSHA
 
 	remoteRef := remote + "/" + branch
 	exists, _ := c.Git.RemoteBranchExists(remote, branch)
@@ -108,8 +160,6 @@ func ClassifyBranch(c *context.Context, remote, branch string) (Classification, 
 	// Note this is exactly the shape a collaborator's "drop a commit and force
 	// push" also takes, and no content test can tell the two apart. Tier 0 can,
 	// so consult the Push Record before trusting the fast-forward.
-	left := lastLeftOnRemote(c, remote, branch)
-
 	if anc, err := c.Git.IsAncestor(remoteSHA, localSHA); err == nil && anc {
 		// A remote that only gained commits since we left it is no rewind, and
 		// local holds those commits by ancestry.
@@ -288,27 +338,51 @@ func commitAlreadyContained(c *context.Context, branch, localTree, sha string) (
 // a push with a different commit.
 //
 // A push from before the local branch existed is not this branch's push.
-func lastLeftOnRemote(c *context.Context, remote, branch string) string {
+//
+// Both witnesses keep time in whole seconds, and a reflog loses its oldest
+// entries to expiry, so the two questions above cannot always be answered.
+// Then unclear is set and alt is the push that may or may not be the answer;
+// left is the answer without it.
+func lastLeftOnRemote(c *context.Context, remote, branch string) (left, alt string, unclear bool) {
 	rec := c.Store.PushRecordFor(remote, branch)
 	push, ok := c.Git.LastOwnPush(remote, branch)
 	if !ok || push.SHA == rec {
-		return rec
+		return rec, "", false
 	}
+
+	tied := false
+	if rec != "" {
+		at := c.Store.PushRecordTimeFor(remote, branch)
+		switch {
+		case at.IsZero() || push.At.Unix() < at.Unix():
+			return rec, "", false
+		case push.At.Unix() == at.Unix():
+			// Written in the same second: either could be the later one.
+			tied = true
+		}
+	}
+
 	// The reflog belongs to the remote-tracking ref and outlives the local
 	// branch, so a name that was deleted and reused would inherit the pushes
 	// of the branch that had it before — the claim deleting a branch exists to
-	// drop. Only a push made since this branch came to be counts. With no way
-	// to tell when that was, the push is not evidence.
-	if born, known := c.Git.BranchReflogStart(branch); !known || push.At.Before(born) {
-		return rec
+	// drop. Only a push made since this branch came to be counts.
+	oldest, created, known := c.Git.BranchReflogStart(branch)
+	switch {
+	case !known:
+		// No way to tell when the branch began: the push is not evidence.
+		return rec, "", false
+	case push.At.Before(oldest) && created:
+		return rec, "", false
+	case push.At.Before(oldest):
+		// The branch is older than its reflog now reaches, by an unknown
+		// amount. The push may be its own or an earlier namesake's.
+		return rec, push.SHA, true
 	}
-	if rec == "" {
-		return push.SHA
+
+	if tied {
+		return rec, push.SHA, true
 	}
-	if at := c.Store.PushRecordTimeFor(remote, branch); !at.IsZero() && push.At.After(at) {
-		return push.SHA
-	}
-	return rec
+	return push.SHA, "", false
 }
 
 func isAncestor(c *context.Context, ancestor, descendant string) bool {

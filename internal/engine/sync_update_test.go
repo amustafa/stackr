@@ -452,3 +452,162 @@ func TestRestack_WithinLeavesOtherChildrenAlone(t *testing.T) {
 		t.Errorf("x = %s, want it untouched at %s: it is outside Within", got, beforeX)
 	}
 }
+
+// A replayed commit and its revert cancel out, so judging them again against
+// the branch that now holds both would find the first one missing — for ever.
+// The replay settles the remote commit instead, like a push would.
+func TestSyncUpdate_ReplaySettlesTheRemoteSoItIsNotReplayedAgain(t *testing.T) {
+	e := setupPreflightStack(t)
+	e.git(e.collab, "fetch", "origin")
+	e.git(e.collab, "checkout", "-B", "a", "origin/a")
+	e.commit(e.collab, "theirs.txt", "theirs\n", "add theirs")
+	e.git(e.collab, "revert", "--no-edit", "HEAD")
+	e.git(e.collab, "push", "origin", "a")
+	e.rewordA()
+
+	e.runUpdate(nil, true)
+	after := e.tip("a")
+	remote := e.tip("refs/remotes/origin/a")
+
+	if rec := e.ctx.Store.PushRecordFor("origin", "a"); rec != remote {
+		t.Errorf("push record = %s, want the replayed remote tip %s", rec, remote)
+	}
+	e.wantDisposition(e.classify("a"), DispPushForce)
+
+	out := e.runUpdate(nil, true)
+	if got := e.tip("a"); got != after {
+		t.Errorf("a moved again, to %s: the same commits were replayed twice\n%s", got, out)
+	}
+}
+
+// What gets approved is bringing the remote into the branch as it was when it
+// was looked at. A commit made in between was never part of that.
+func TestSyncUpdate_BranchThatMovedSinceItWasInspectedIsLeftAlone(t *testing.T) {
+	e := setupPreflightStack(t)
+	e.collabAddsTo("a", "theirs.txt")
+	e.git(e.ctx.Git, "fetch", "origin")
+	news, unsettled, err := findRemoteNews(e.ctx, "origin", "a")
+	if err != nil || news == nil || !news.fastForward {
+		t.Fatalf("setup: news=%v unsettled=%q err=%v, want a fast-forward", news, unsettled, err)
+	}
+
+	e.git(e.ctx.Git, "checkout", "a")
+	mine := e.commit(e.ctx.Git, "mine.txt", "mine\n", "made while the prompt was open")
+	e.git(e.ctx.Git, "checkout", "c")
+
+	note := applyRemoteNews(e.ctx, "origin", "a", news)
+
+	if note == "" {
+		t.Error("the update was applied over a branch that had moved")
+	}
+	if got := e.tip("a"); got != mine {
+		t.Fatalf("a = %s, want the commit made in between, %s, kept", got, mine)
+	}
+}
+
+// A sequence paused between commits leaves a clean tree. It is still somebody
+// else's operation: sync must not start a replay in it, and must not clean it
+// up afterwards.
+func TestSyncUpdate_LeavesAnOperationInProgressAlone(t *testing.T) {
+	e := setupPreflightStack(t)
+	e.collabAddsTo("a", "theirs.txt")
+	e.git(e.ctx.Git, "checkout", "a")
+	e.commit(e.ctx.Git, "mine.txt", "mine\n", "local work on a")
+	before := e.tip("a")
+	// Picking the tip onto itself changes nothing, so git stops and waits.
+	if _, _, err := e.ctx.Git.RunGitCaptureAll("cherry-pick", "HEAD"); err == nil {
+		t.Fatal("setup: the cherry-pick did not stop")
+	}
+	if dirty, _ := e.ctx.Git.HasUncommittedChanges(); dirty {
+		t.Fatal("setup: the paused cherry-pick left the tree dirty, which is a different case")
+	}
+
+	out := e.runUpdate(nil, true)
+
+	if got := e.tip("a"); got != before {
+		t.Fatalf("a moved to %s\n%s", got, out)
+	}
+	if !strings.Contains(out, "in the middle of") {
+		t.Errorf("expected the operation in progress to be reported, got:\n%s", out)
+	}
+	if e.ctx.Git.OperationInProgress() == "" {
+		t.Error("the cherry-pick that was already under way was ended")
+	}
+}
+
+// `sr sync --stack` starts its restack from the current branch only to set the
+// reach. That is not the operator naming the branch, so a frozen one stays put.
+func TestSync_StackKeepsTheFrozenWall(t *testing.T) {
+	e := setupPreflightStack(t)
+	freeze(t, e.ctx, "b")
+	e.git(e.collab, "fetch", "origin")
+	e.git(e.collab, "checkout", "-B", "main", "origin/main")
+	e.commit(e.collab, "trunk.txt", "trunk\n", "trunk moves")
+	e.git(e.collab, "push", "origin", "main")
+	e.git(e.ctx.Git, "checkout", "b")
+	beforeB, beforeC := e.tip("b"), e.tip("c")
+
+	if err := Sync(e.ctx, SyncOpts{Restack: true, Stack: true}); err != nil {
+		t.Fatalf("Sync: %v", err)
+	}
+
+	if !e.hasFile("a", "trunk.txt") {
+		t.Error("a is below the wall and should have been restacked onto the moved trunk")
+	}
+	if got := e.tip("b"); got != beforeB {
+		t.Errorf("frozen b moved to %s", got)
+	}
+	if got := e.tip("c"); got != beforeC {
+		t.Errorf("c, stacked on frozen b, moved to %s", got)
+	}
+}
+
+// Sync passes over a frozen branch, so submit must not send the operator there.
+func TestDecideRemediation_DoesNotPointAFrozenBranchAtSync(t *testing.T) {
+	e := setupPreflightStack(t)
+	e.collabAddsTo("a", "theirs.txt")
+	e.rewordA()
+	class := e.classify("a")
+	if !class.RemoteAdded || cannotReplay(e.ctx, class) != "" {
+		t.Fatalf("setup: want additions sync could replay, got %+v", class)
+	}
+	e.ctx.Interactive = false
+
+	_, err := decideRemediation(e.ctx, SubmitOpts{}, "a", class, false)
+	if err == nil || !strings.Contains(err.Error(), "sr sync") {
+		t.Fatalf("unfrozen: err = %v, want the pointer to sr sync", err)
+	}
+	_, err = decideRemediation(e.ctx, SubmitOpts{}, "a", class, true)
+	if err == nil || strings.Contains(err.Error(), "sr sync") {
+		t.Fatalf("frozen: err = %v, want no pointer to sr sync", err)
+	}
+}
+
+// The verdict is about one local commit. A branch that moved after it was
+// reached holds a commit nobody checked, and the lease only watches the remote.
+func TestPushPhase_AbandonsWhenALocalBranchMovedDuringPreflight(t *testing.T) {
+	e := setupPreflightStack(t)
+	cfg := cfgFor(t, e)
+	e.git(e.ctx.Git, "checkout", "c")
+	e.commit(e.ctx.Git, "more.txt", "more\n", "more work on c")
+
+	pre, err := Preflight(e.ctx, SubmitOpts{}, cfg, []string{"a", "b", "c"})
+	if err != nil {
+		t.Fatalf("preflight: %v", err)
+	}
+	e.commit(e.ctx.Git, "late.txt", "late\n", "committed after the check")
+	remoteBefore := e.tip("refs/remotes/origin/c")
+
+	pushed, err := pushPhase(e.ctx, cfg, pre.Ready)
+
+	if err == nil || !strings.Contains(err.Error(), "changed locally") {
+		t.Fatalf("err = %v, want the push abandoned because c moved", err)
+	}
+	if len(pushed) != 0 {
+		t.Errorf("pushed %v, want nothing", pushed)
+	}
+	e.git(e.ctx.Git, "fetch", "origin")
+	if got := e.tip("refs/remotes/origin/c"); got != remoteBefore {
+		t.Errorf("origin/c moved to %s", got)
+	}
+}

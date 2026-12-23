@@ -24,10 +24,10 @@ func TestLastOwnPush_ForgottenWithTheBranch(t *testing.T) {
 	if _, ok := local.LastOwnPush("origin", branch); !ok {
 		t.Fatal("setup: the seed push is not in the reflog")
 	}
-	if _, ok := local.BranchReflogStart(branch); !ok {
-		t.Fatal("BranchReflogStart: no start for a branch with a reflog")
+	if _, created, ok := local.BranchReflogStart(branch); !ok || !created {
+		t.Fatalf("BranchReflogStart: ok=%v created=%v for a branch whose whole reflog is there", ok, created)
 	}
-	if _, ok := local.BranchReflogStart("no-such-branch"); ok {
+	if _, _, ok := local.BranchReflogStart("no-such-branch"); ok {
 		t.Error("BranchReflogStart: a start for a branch that does not exist")
 	}
 
@@ -54,10 +54,58 @@ func TestIsMergeCommit(t *testing.T) {
 	if err := r.RunGit("merge", "-q", "--no-ff", "-m", "merge side", "side"); err != nil {
 		t.Fatal(err)
 	}
-	if !r.IsMergeCommit("HEAD") {
-		t.Error("IsMergeCommit(HEAD) = false for a merge")
+	if merge, err := r.IsMergeCommit("HEAD"); err != nil || !merge {
+		t.Errorf("IsMergeCommit(HEAD) = %v, %v for a merge", merge, err)
 	}
-	if r.IsMergeCommit("side") {
-		t.Error("IsMergeCommit(side) = true for an ordinary commit")
+	if merge, err := r.IsMergeCommit("side"); err != nil || merge {
+		t.Errorf("IsMergeCommit(side) = %v, %v for an ordinary commit", merge, err)
+	}
+	if _, err := r.IsMergeCommit("no-such-commit"); err == nil {
+		t.Error("IsMergeCommit of an unknown commit reported no error")
+	}
+}
+
+// Once the entry that created a branch has expired, the oldest one left is no
+// longer when the branch began, and must not be reported as that.
+func TestBranchReflogStart_KnowsWhenTheCreationEntryIsGone(t *testing.T) {
+	r := tempRunner(t)
+	commitFile(t, r, "a.txt", "one\n", "c1")
+	commitFile(t, r, "b.txt", "two\n", "c2")
+	branch, _ := r.CurrentBranch()
+
+	if _, created, ok := r.BranchReflogStart(branch); !ok || !created {
+		t.Fatalf("setup: ok=%v created=%v with the whole reflog present", ok, created)
+	}
+	// Drop the oldest entry, the way expiry does.
+	if err := r.RunGit("reflog", "delete", "refs/heads/"+branch+"@{1}"); err != nil {
+		t.Fatal(err)
+	}
+	if _, created, ok := r.BranchReflogStart(branch); !ok || created {
+		t.Errorf("ok=%v created=%v, want a start that is not the creation", ok, created)
+	}
+}
+
+func TestOperationInProgress_SeesAPausedSequence(t *testing.T) {
+	r := tempRunner(t)
+	commitFile(t, r, "a.txt", "one\n", "c1")
+	trunk, _ := r.CurrentBranch()
+	if got := r.OperationInProgress(); got != "" {
+		t.Fatalf("OperationInProgress = %q in a quiet repository", got)
+	}
+
+	if err := r.RunGit("checkout", "-q", "-b", "side"); err != nil {
+		t.Fatal(err)
+	}
+	commitFile(t, r, "a.txt", "theirs\n", "conflicting")
+	commitFile(t, r, "b.txt", "two\n", "second")
+	if err := r.RunGit("checkout", "-q", trunk); err != nil {
+		t.Fatal(err)
+	}
+	commitFile(t, r, "a.txt", "ours\n", "ours")
+	if err := r.CherryPick("side~1", "side"); err == nil {
+		t.Fatal("setup: the cherry-pick did not stop")
+	}
+	if got := r.OperationInProgress(); got == "" {
+		t.Error("OperationInProgress = \"\" with a cherry-pick stopped part-way")
 	}
 }

@@ -59,7 +59,11 @@ type remoteNews struct {
 	// fastForward is true when local is simply behind: the remote tip becomes
 	// the local tip. Otherwise the commits are replayed on top of local.
 	fastForward bool
-	remoteSHA   string
+	// localSHA and remoteSHA are the two tips that were inspected. Bringing
+	// remoteSHA into the branch as it stood at localSHA is what gets approved,
+	// and it is the only thing applied.
+	localSHA  string
+	remoteSHA string
 }
 
 // findRemoteNews reports the commits others added to remote/branch. unsettled
@@ -75,25 +79,29 @@ func findRemoteNews(c *context.Context, remote, branch string) (news *remoteNews
 	}
 
 	// A remote that no longer holds what we last left there was rewritten,
-	// even when it happens to sit ahead of local. That is never ours to adopt.
-	if class.RemoteRewritten {
+	// even when it happens to sit ahead of local. That is never ours to adopt,
+	// and neither is one we cannot show was only added to.
+	if class.RemoteRewritten || class.EvidenceUnclear {
 		return nil, class.Reason, nil
 	}
 
-	// Everything from here works on class.RemoteSHA, the commit that was
-	// inspected, never on the remote-tracking ref: a fetch from another
-	// worktree may move the ref while the operator is still reading the prompt.
-	if isAncestor(c, branch, class.RemoteSHA) {
-		commits, err := c.Git.RevListBetween(branch, class.RemoteSHA)
+	// Everything from here works on the two commits that were inspected, never
+	// on the refs: a fetch or a commit from another worktree may move either
+	// while the operator is still reading the prompt.
+	news = &remoteNews{localSHA: class.LocalSHA, remoteSHA: class.RemoteSHA}
+	if isAncestor(c, class.LocalSHA, class.RemoteSHA) {
+		news.commits, err = c.Git.RevListBetween(class.LocalSHA, class.RemoteSHA)
 		if err != nil {
 			return nil, "", err
 		}
-		return &remoteNews{commits: commits, fastForward: true, remoteSHA: class.RemoteSHA}, "", nil
+		news.fastForward = true
+		return news, "", nil
 	}
 	if why := cannotReplay(c, class); why != "" {
 		return nil, why, nil
 	}
-	return &remoteNews{commits: class.RemoteOnly, remoteSHA: class.RemoteSHA}, "", nil
+	news.commits = class.RemoteOnly
+	return news, "", nil
 }
 
 // cannotReplay says why sync cannot replay a diverged remote's additions onto
@@ -106,7 +114,11 @@ func cannotReplay(c *context.Context, class Classification) string {
 	// A merge commit cannot be replayed as one commit, and replaying what it
 	// merged commit by commit would bring the same changes in twice.
 	for _, sha := range class.RemoteOnly {
-		if c.Git.IsMergeCommit(sha) {
+		merge, err := c.Git.IsMergeCommit(sha)
+		if err != nil {
+			return fmt.Sprintf("%s, and one of them (%s) could not be inspected", class.Reason, abbrev(sha))
+		}
+		if merge {
 			return fmt.Sprintf("%s, one of them a merge (%s), which cannot be replayed onto your branch",
 				class.Reason, abbrev(sha))
 		}
@@ -223,9 +235,12 @@ func applyRemoteNews(c *context.Context, remote, name string, news *remoteNews) 
 	runner := *c.Git
 	borrowed := ""
 
-	before, err := c.Git.RevParse(name)
-	if err != nil {
-		return fmt.Sprintf("could not resolve it (%v)", err)
+	// The approval was for the branch as it stood when it was inspected. If it
+	// has moved since, what is there now was never looked at.
+	const moved = "it changed while this was being decided; run sync again"
+	before := news.localSHA
+	if now, err := c.Git.RevParse(name); err != nil || now != before {
+		return moved
 	}
 
 	wtPath, _ := c.Git.WorktreeForBranch(name)
@@ -248,6 +263,9 @@ func applyRemoteNews(c *context.Context, remote, name string, news *remoteNews) 
 		if dirty, derr := c.Git.HasUncommittedChanges(); derr != nil || dirty {
 			return "it is checked out nowhere and this worktree has uncommitted changes"
 		}
+		if op := c.Git.OperationInProgress(); op != "" {
+			return fmt.Sprintf("it is checked out nowhere and this worktree is in the middle of %s", op)
+		}
 		if err := c.Git.CheckoutQuiet(name); err != nil {
 			return fmt.Sprintf("could not check it out (%v)", err)
 		}
@@ -261,8 +279,23 @@ func applyRemoteNews(c *context.Context, remote, name string, news *remoteNews) 
 		}()
 	}
 
+	// An operation already under way there is somebody else's: a replay of
+	// ours would be refused, and cleaning up after it would end theirs. A
+	// sequence paused between commits leaves the tree clean, so the dirty
+	// check below does not see it.
+	if op := runner.OperationInProgress(); op != "" {
+		return fmt.Sprintf("its worktree at %s is in the middle of %s", runner.Dir, op)
+	}
 	if dirty, err := runner.HasUncommittedChanges(); err != nil || dirty {
 		return fmt.Sprintf("its worktree at %s has uncommitted changes", runner.Dir)
+	}
+	// The worktree was found by the branch's name. Make sure it still has that
+	// branch out, at the inspected tip, before running anything in it.
+	if cur, err := runner.CurrentBranch(); err != nil || cur != name {
+		return moved
+	}
+	if head, err := runner.RevParse("HEAD"); err != nil || head != before {
+		return moved
 	}
 
 	if news.fastForward {
@@ -279,8 +312,8 @@ func applyRemoteNews(c *context.Context, remote, name string, news *remoteNews) 
 		// A replay can stop part-way without a conflict — on a commit git
 		// refuses outright — leaving the earlier commits applied and the
 		// sequencer open. Whatever stopped it, put the branch back: the
-		// worktree was clean when this started, so nothing of the operator's
-		// is in the way of a hard reset.
+		// worktree was clean and idle when this started, so nothing of the
+		// operator's is in the way of a hard reset.
 		_ = runner.CherryPickAbort()
 		_, _, _ = runner.RunGitCaptureAll("cherry-pick", "--quit")
 		if now, rerr := runner.RevParse("HEAD"); rerr != nil || now != before {
@@ -295,11 +328,17 @@ func applyRemoteNews(c *context.Context, remote, name string, news *remoteNews) 
 		}
 		return fmt.Sprintf("could not replay the new commits (%v)", err)
 	}
+	// Local now carries everything the remote holds, so that remote commit is
+	// settled: recorded as what we left there, the way a push would be. Left
+	// unrecorded, the same commits would be judged again against a branch
+	// that already has them — and a pair that cancels out, a commit and its
+	// revert, would be replayed on every sync.
+	recordAdopted(c, remote, name, news.remoteSHA)
 	return ""
 }
 
 // recordAdopted writes the Push Record for a remote commit the local branch
-// now equals. A failed write is said out loud: the old record would make the
+// now holds in full. A failed write is said out loud: the old record would make the
 // next sync or submit read this remote as somebody else's.
 func recordAdopted(c *context.Context, remote, name, sha string) {
 	if err := c.Store.SetPushRecord(remote, name, sha); err != nil && !c.Quiet {

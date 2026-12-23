@@ -28,6 +28,10 @@ type RestackOpts struct {
 	// stay inside the stack it was asked about.
 	Within map[string]bool
 
+	// Sweep says Branch was chosen by the command to set the reach, not named
+	// by the operator, so it gets no exemption from the frozen wall.
+	Sweep bool
+
 	// Base explicitly re-points the target branch's base commit before
 	// restacking. This is the escape hatch for a branch whose base was lost or
 	// corrupted beyond automatic recovery — see BaseUnresolvedError.
@@ -145,7 +149,7 @@ func Restack(c *context.Context, opts RestackOpts) error {
 	// command is an explicit instruction, so it is exempt from the frozen wall
 	// (ADR-0015).
 	exempt := map[string]bool{}
-	if opts.Branch != "" || opts.Only {
+	if !opts.Sweep && (opts.Branch != "" || opts.Only) {
 		exempt[branch] = true
 	}
 

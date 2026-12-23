@@ -653,3 +653,93 @@ func TestDelete_ForgetsOwnPushesToTheBranch(t *testing.T) {
 		t.Errorf("c's push %s is still in the reflog after the branch was deleted", push.SHA)
 	}
 }
+
+// A Push Record and a raw push written in the same second cannot be put in
+// order, and here the order decides everything: read as "we last left A", the
+// collaborator's replacement looks like commits added on top of ours and
+// clears a force push that would bring back the x.txt they removed.
+func TestClassify_TiedEvidenceThatChangesTheVerdictNeedsADecision(t *testing.T) {
+	e := newDivEnv(t)
+	e.git(e.ctx.Git, "checkout", "-b", "feat")
+	base := e.commit(e.ctx.Git, "feat.txt", "feat\n", "work on feat")
+	e.pushAndRecord("feat")
+
+	e.commit(e.ctx.Git, "x.txt", "x\n", "add x")
+	e.git(e.ctx.Git, "push", "origin", "feat")
+	push, ok := e.ctx.Git.LastOwnPush("origin", "feat")
+	if !ok {
+		t.Fatal("setup: the raw push is not in the reflog")
+	}
+	e.backdatePushRecord("feat", push.At.UTC().Format(time.RFC3339))
+
+	e.write(e.ctx.Git, "y.txt", "y\n")
+	e.git(e.ctx.Git, "add", "y.txt")
+	e.git(e.ctx.Git, "commit", "--amend", "--no-edit")
+
+	e.git(e.collab, "fetch", "origin")
+	e.git(e.collab, "checkout", "-B", "feat", base)
+	e.commit(e.collab, "y.txt", "y\n", "their y, without x")
+	e.git(e.collab, "push", "--force", "origin", "feat")
+
+	got := e.classify("feat")
+	e.wantDisposition(got, DispNeedsDecision)
+	if !got.EvidenceUnclear {
+		t.Errorf("EvidenceUnclear = false (%s), want the tie reported as such", got.Reason)
+	}
+}
+
+// The same tie, but both readings of it reach the same verdict: nothing to ask.
+func TestClassify_TiedEvidenceThatAgreesIsNotAsked(t *testing.T) {
+	e := newDivEnv(t)
+	e.git(e.ctx.Git, "checkout", "-b", "feat")
+	e.commit(e.ctx.Git, "feat.txt", "feat\n", "work on feat")
+	e.pushAndRecord("feat")
+
+	e.commit(e.ctx.Git, "x.txt", "x\n", "add x")
+	e.git(e.ctx.Git, "push", "origin", "feat")
+	push, _ := e.ctx.Git.LastOwnPush("origin", "feat")
+	e.backdatePushRecord("feat", push.At.UTC().Format(time.RFC3339))
+
+	e.git(e.ctx.Git, "commit", "--amend", "-m", "add x, reworded")
+
+	e.wantDisposition(e.classify("feat"), DispPushForce)
+}
+
+// Once the entry that created the branch has expired, a push older than what
+// is left of the reflog cannot be placed: it may be this branch's own, or that
+// of an earlier branch of the same name. It must neither be trusted outright
+// nor thrown away — here it is the only thing that shows the remote was
+// rewritten, which the content tiers alone would wave through.
+func TestClassify_PushOlderThanTheSurvivingReflogIsNotDiscarded(t *testing.T) {
+	e := newDivEnv(t)
+	e.git(e.ctx.Git, "checkout", "-b", "feat")
+	e.commit(e.ctx.Git, "x.txt", "x\n", "add x")
+	e.git(e.ctx.Git, "push", "-u", "origin", "feat")
+
+	time.Sleep(1100 * time.Millisecond) // reflog times are whole seconds
+	e.write(e.ctx.Git, "y.txt", "y\n")
+	e.git(e.ctx.Git, "add", "y.txt")
+	e.git(e.ctx.Git, "commit", "--amend", "--no-edit")
+	// Expire everything but the amend, creation entry included.
+	e.git(e.ctx.Git, "reflog", "delete", "refs/heads/feat@{1}")
+	e.git(e.ctx.Git, "reflog", "delete", "refs/heads/feat@{1}")
+	if _, created, ok := e.ctx.Git.BranchReflogStart("feat"); !ok || created {
+		t.Fatalf("setup: ok=%v created=%v, want a reflog that no longer reaches the creation", ok, created)
+	}
+
+	e.git(e.collab, "fetch", "origin")
+	e.git(e.collab, "checkout", "-B", "feat", "origin/main")
+	e.commit(e.collab, "y.txt", "y\n", "their y, without x")
+	e.git(e.collab, "push", "--force", "origin", "feat")
+
+	got := e.classify("feat")
+	e.wantDisposition(got, DispNeedsDecision)
+	if !got.EvidenceUnclear {
+		t.Errorf("EvidenceUnclear = false (%s)", got.Reason)
+	}
+
+	// With no push on record at all, the content tiers are all there is, and
+	// they see nothing wrong: this is the verdict the push stands against.
+	e.forgetOwnPushes("feat")
+	e.wantDisposition(e.classify("feat"), DispPushForce)
+}

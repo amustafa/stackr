@@ -121,6 +121,9 @@ func Sync(c *context.Context, opts SyncOpts) error {
 		// Within holds every one of those restacks to the stack as it was
 		// when sync started: a surviving ancestor may have other children,
 		// and they were never part of what was asked for.
+		//
+		// Sweep keeps the frozen wall standing: the target only sets the
+		// reach, and nobody named it as a branch to move.
 		targets := []string{trunk}
 		if opts.Stack {
 			targets = []string{origBranch}
@@ -129,7 +132,7 @@ func Sync(c *context.Context, opts SyncOpts) error {
 			}
 		}
 		for _, target := range targets {
-			if err := Restack(c, RestackOpts{Branch: target, SkipBlocked: true, Within: scope}); err != nil {
+			if err := Restack(c, RestackOpts{Branch: target, SkipBlocked: true, Within: scope, Sweep: true}); err != nil {
 				return err
 			}
 		}
