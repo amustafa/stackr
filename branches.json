@@ -8,26 +8,11 @@
       "children": []
     },
     "main": {
-      "branchRevision": "7e47a3fe1a043095d47b4666de3075c1986f4fa4",
+      "branchRevision": "830ffd48800dd727412f15835dbe0dda937605d5",
       "children": [
-        "feat/delete-closes-pr",
-        "sync-decide-rewritten-remote"
+        "feat/delete-closes-pr"
       ],
       "isTrunk": true
-    },
-    "submit-remediate-in-worktree": {
-      "parentBranchName": "sync-decide-rewritten-remote",
-      "parentBranchRevision": "bd15394cf77c36d0947be5b08c6f98ad7b1f49cd",
-      "branchRevision": "e5688933243b95a26017d26b650ecec421f48912",
-      "children": []
-    },
-    "sync-decide-rewritten-remote": {
-      "parentBranchName": "main",
-      "parentBranchRevision": "7e47a3fe1a043095d47b4666de3075c1986f4fa4",
-      "branchRevision": "bd15394cf77c36d0947be5b08c6f98ad7b1f49cd",
-      "children": [
-        "submit-remediate-in-worktree"
-      ]
     }
   }
 }
