@@ -114,7 +114,18 @@ func Preflight(c *context.Context, opts SubmitOpts, cfg *store.Config, set []str
 		// Content Divergence. Decide, then re-classify — the remediation may
 		// have made the push trivially safe.
 		frozen := g.Branches[name] != nil && g.Branches[name].Frozen
-		action, err := decideRemediation(c, opts, name, class, frozen)
+		// What the difference amounts to, by content. It goes into the
+		// question, and it is what a cherry-pick replays: only the commits the
+		// remote has and local lacks, never trunk's own. Additions on top of
+		// what we left there already carry the right list.
+		var gap *remoteGap
+		if measured, ok := measureGap(c, g.TrunkName(), cfg.Remote, class); ok {
+			gap = &measured
+			if !class.RemoteAdded {
+				class.RemoteOnly = measured.remoteOnly
+			}
+		}
+		action, err := decideRemediation(c, opts, name, class, frozen, gap)
 		if err != nil {
 			return result, err
 		}
@@ -207,7 +218,11 @@ var errPreflightStopped = fmt.Errorf("preflight stopped")
 //
 // frozen says the branch is frozen, which sync passes over: sending the
 // operator to `sr sync --update` for it would get them nowhere.
-func decideRemediation(c *context.Context, opts SubmitOpts, name string, class Classification, frozen bool) (string, error) {
+//
+// gap, when it could be measured, is how the two sides differ by content. It
+// is named in the question, and it decides which merges are offered: with
+// nothing on the remote that local lacks there is nothing to merge in.
+func decideRemediation(c *context.Context, opts SubmitOpts, name string, class Classification, frozen bool, gap *remoteGap) (string, error) {
 	if opts.Force {
 		if !c.Quiet {
 			fmt.Printf("%s: %s — overwriting the remote (--force)\n", name, class.Reason)
@@ -229,23 +244,58 @@ func decideRemediation(c *context.Context, opts SubmitOpts, name string, class C
 	}
 
 	title := fmt.Sprintf("%s: %s", name, class.Reason)
-	if n := len(class.RemoteOnly); n > 0 {
+	if gap != nil {
+		title = fmt.Sprintf("%s\n%s", title, *gap)
+		if len(class.RemoteOnly) > 0 {
+			title += ":\n" + subjectLines(c, class.RemoteOnly)
+		}
+	} else if n := len(class.RemoteOnly); n > 0 {
 		title = fmt.Sprintf("%s (%d commit(s) only on the remote)", title, n)
 	}
-
-	options := []string{optStop, optMergeSquash, optMergeCherryPick, optOverwriteLocal, optOverwriteRemote}
-	if len(class.RemoteOnly) == 0 {
-		// With nothing to replay, cherry-pick has no meaning.
-		options = []string{optStop, optMergeSquash, optOverwriteLocal, optOverwriteRemote}
-	}
-	return ui.Select(title, options)
+	return selectRemediation(title, remediationOptions(class, gap))
 }
 
-// applyRemediation performs the chosen local change. The branch is checked out
-// first: every option here rewrites the working branch.
+// selectRemediation asks the question. A variable so tests can answer it.
+var selectRemediation = ui.Select
+
+// remediationOptions lists what can be done about a branch that needs a
+// decision. The merges are offered only when the remote holds something to
+// merge: a remote with the same commits on another base has nothing local
+// lacks, and squashing it in would at best commit nothing.
+func remediationOptions(class Classification, gap *remoteGap) []string {
+	switch {
+	case gap != nil && len(gap.remoteOnly) == 0:
+		return []string{optStop, optOverwriteLocal, optOverwriteRemote}
+	case len(class.RemoteOnly) == 0:
+		// With nothing to replay, cherry-pick has no meaning.
+		return []string{optStop, optMergeSquash, optOverwriteLocal, optOverwriteRemote}
+	}
+	return []string{optStop, optMergeSquash, optMergeCherryPick, optOverwriteLocal, optOverwriteRemote}
+}
+
+// applyRemediation performs the chosen local change, where the branch is
+// checked out: in its own worktree when it has one, the way restack and sync
+// work, since git will not check a branch out twice. A branch checked out
+// nowhere is checked out here for the duration and this worktree put back.
 func applyRemediation(c *context.Context, cfg *store.Config, name string, class Classification, action string) error {
+	git := c.Git
 	orig, _ := c.Git.CurrentBranch()
-	if orig != name {
+	wtPath, _ := c.Git.WorktreeForBranch(name)
+	switch {
+	case orig == name:
+	case wtPath != "":
+		there := *c.Git
+		there.Dir = wtPath
+		// That worktree is somebody's working state. Every option rewrites
+		// the branch under it, so it has to be clean and idle first.
+		if op := there.OperationInProgress(); op != "" {
+			return fmt.Errorf("%s is checked out at %s, which is in the middle of %s — finish or abort that first", name, wtPath, op)
+		}
+		if dirty, err := there.HasUncommittedChanges(); err != nil || dirty {
+			return fmt.Errorf("%s is checked out at %s, which has uncommitted changes — commit or stash them first", name, wtPath)
+		}
+		git = &there
+	default:
 		if err := c.Git.Checkout(name); err != nil {
 			return err
 		}
@@ -256,27 +306,27 @@ func applyRemediation(c *context.Context, cfg *store.Config, name string, class 
 
 	switch action {
 	case optMergeSquash:
-		if err := c.Git.MergeSquash(remoteRef); err != nil {
+		if err := git.MergeSquash(remoteRef); err != nil {
 			if gitpkg.IsMergeConflict(err) {
-				_ = c.Git.MergeSquashAbort()
+				_ = git.MergeSquashAbort()
 			}
 			return err
 		}
 		msg := fmt.Sprintf("Merge remote changes into %s", name)
-		if err := c.Git.Commit(msg, gitpkg.CommitOpts{}); err != nil {
+		if err := git.Commit(msg, gitpkg.CommitOpts{}); err != nil {
 			return fmt.Errorf("committing the squashed remote changes: %w", err)
 		}
 
 	case optMergeCherryPick:
-		if err := c.Git.CherryPick(class.RemoteOnly...); err != nil {
+		if err := git.CherryPick(class.RemoteOnly...); err != nil {
 			if gitpkg.IsMergeConflict(err) {
-				_ = c.Git.CherryPickAbort()
+				_ = git.CherryPickAbort()
 			}
 			return err
 		}
 
 	case optOverwriteLocal:
-		if err := c.Git.ResetHard(remoteRef); err != nil {
+		if err := git.ResetHard(remoteRef); err != nil {
 			return err
 		}
 		// We now hold exactly what the remote holds, and we accept it as ours —
