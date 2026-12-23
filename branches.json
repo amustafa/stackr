@@ -1,25 +1,10 @@
 {
   "version": 1,
   "branches": {
-    "feat/delete-closes-pr": {
-      "parentBranchName": "main",
-      "parentBranchRevision": "830ffd48800dd727412f15835dbe0dda937605d5",
-      "branchRevision": "becdb20e3931dbf75957f5ec93b68a62d0fad277",
-      "children": []
-    },
     "main": {
-      "branchRevision": "830ffd48800dd727412f15835dbe0dda937605d5",
-      "children": [
-        "feat/delete-closes-pr",
-        "same-commits-different-base-options"
-      ],
+      "branchRevision": "f1981cfb96f15fe560326976841f45a2ecc74fc3",
+      "children": [],
       "isTrunk": true
-    },
-    "same-commits-different-base-options": {
-      "parentBranchName": "main",
-      "parentBranchRevision": "830ffd48800dd727412f15835dbe0dda937605d5",
-      "branchRevision": "5d79dbee6119cccd75a9598f0cabf3485b588879",
-      "children": []
     }
   }
 }
