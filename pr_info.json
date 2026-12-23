@@ -194,6 +194,13 @@
       "baseBranch": "main",
       "stackNumber": 27
     },
+    "feat/delete-closes-pr": {
+      "number": 73,
+      "title": "feat(delete): offer to close the deleted branch's open pull request",
+      "state": "OPEN",
+      "url": "https://github.com/amustafa/stackr/pull/73",
+      "baseBranch": "main"
+    },
     "feat/own-push-evidence-and-sync-update": {
       "number": 72,
       "title": "feat(sync): recognise this clone's own raw pushes, and bring new remote commits down",
