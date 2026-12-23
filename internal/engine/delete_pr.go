@@ -101,14 +101,25 @@ func closePRs(c *context.Context, prs []openPR) error {
 			failed = append(failed, fmt.Sprintf("#%d", pr.Number))
 			continue
 		}
+		// The record may have changed since the lookup. One that no longer
+		// names this pull request is left alone, and that is said too: the
+		// closure happened and nothing here shows it.
+		stale := false
 		recordErr := c.Store.UpdatePRInfo(func(info *store.PRInfo) bool {
 			recorded := info.Branches[pr.Branch]
-			if recorded == nil || recorded.Number != pr.Number || strings.EqualFold(recorded.State, "closed") {
+			if recorded == nil || recorded.Number != pr.Number {
+				stale = true
+				return false
+			}
+			if strings.EqualFold(recorded.State, "closed") {
 				return false
 			}
 			recorded.State = "CLOSED"
 			return true
 		})
+		if recordErr == nil && stale {
+			recordErr = errors.New("the record for this branch no longer names that pull request")
+		}
 		if !c.Quiet {
 			fmt.Printf("Closed PR #%d for %s\n", pr.Number, pr.Branch)
 		}

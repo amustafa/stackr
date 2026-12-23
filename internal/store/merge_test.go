@@ -305,6 +305,14 @@ func TestMergeBranchPRFields_StateRankIgnoresCase(t *testing.T) {
 	if got := mergeBranchPRFields(base, local, remote).State; got != "CLOSED" {
 		t.Errorf("State = %q, want CLOSED: the closure was lost", got)
 	}
+
+	// Both sides changed it, differently: the further-along state wins.
+	base = &BranchPR{Number: 7, State: "DRAFT"}
+	local = &BranchPR{Number: 7, State: "OPEN"}
+	remote = &BranchPR{Number: 7, State: "CLOSED"}
+	if got := mergeBranchPRFields(base, local, remote).State; got != "CLOSED" {
+		t.Errorf("both changed: State = %q, want CLOSED", got)
+	}
 }
 
 // A branch name reused for a new pull request: the old one's closure must not
@@ -321,5 +329,38 @@ func TestMergeBranchPRFields_StateFollowsThePullRequestNumber(t *testing.T) {
 	got = mergeBranchPRFields(base, remote, local)
 	if got.Number != 8 || got.State != "OPEN" {
 		t.Errorf("sides swapped: merged = #%d %s, want #8 OPEN", got.Number, got.State)
+	}
+}
+
+// A pull request reopened on one side, while the other only changed something
+// else: the reopening is news, and the stale CLOSED must not undo it.
+func TestMergeBranchPRFields_OneSidedStateChangeWinsEitherWay(t *testing.T) {
+	base := &BranchPR{Number: 7, State: "CLOSED"}
+	local := &BranchPR{Number: 7, State: "OPEN"}
+	remote := &BranchPR{Number: 7, State: "CLOSED", Title: "changed there"}
+
+	got := mergeBranchPRFields(base, local, remote)
+	if got.State != "OPEN" {
+		t.Errorf("State = %q, want OPEN: the reopening was lost", got.State)
+	}
+	if got.Title != "changed there" {
+		t.Errorf("Title = %q, want the other side's change kept", got.Title)
+	}
+}
+
+// Two clones each replaced the pull request with a different one. The record
+// has to be one of them whole, not one's number with the other's URL.
+func TestMergeBranchPRFields_DifferentPullRequestsAreNotMixed(t *testing.T) {
+	base := &BranchPR{Number: 7, URL: "u7", State: "CLOSED", BaseBranch: "main"}
+	local := &BranchPR{Number: 9, URL: "u9", State: "OPEN", BaseBranch: "feat"}
+	remote := &BranchPR{Number: 8, URL: "u8", State: "CLOSED", BaseBranch: "main"}
+
+	got := mergeBranchPRFields(base, local, remote)
+	want := local
+	if got.Number == remote.Number {
+		want = remote
+	}
+	if got.URL != want.URL || got.State != want.State || got.BaseBranch != want.BaseBranch {
+		t.Errorf("merged = %+v, want every field from #%d: %+v", *got, want.Number, *want)
 	}
 }

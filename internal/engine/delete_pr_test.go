@@ -2,6 +2,7 @@ package engine
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/amustafa/stackr/internal/context"
@@ -268,5 +269,27 @@ func TestDelete_Upstack_FailurePartWayClosesOnlyTheDeletedBranchesPRs(t *testing
 	}
 	if g.Has("b") || !g.Has("a") {
 		t.Errorf("stored graph: b tracked=%v a tracked=%v, want only a", g.Has("b"), g.Has("a"))
+	}
+}
+
+// The record changed between the lookup and the close and no longer names the
+// pull request that was closed. The closure is real and unrecorded: say so.
+func TestDelete_ClosePR_RecordThatNoLongerNamesThePRIsReported(t *testing.T) {
+	c := repoWithSubmittedBranch(t)
+	stubDeleteForge(t, map[int]*PRResult{7: {Number: 7, State: "OPEN"}})
+	closeFn := deleteClosePR
+	deleteClosePR = func(dir string, number int, url string) error {
+		info, _ := c.Store.ReadPRInfo()
+		info.Branches["a"].Number = 99
+		if err := c.Store.WritePRInfo(info); err != nil {
+			t.Fatal(err)
+		}
+		return closeFn(dir, number, url)
+	}
+
+	_, err := Delete(c, DeleteOpts{Name: "a", Force: true, ClosePR: true})
+
+	if err == nil || !strings.Contains(err.Error(), "#7") {
+		t.Fatalf("err = %v, want the unrecorded closure of #7 reported", err)
 	}
 }

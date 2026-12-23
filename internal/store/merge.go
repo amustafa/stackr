@@ -443,26 +443,34 @@ func mergeBranchPR(base, local, remote *BranchPR) *BranchPR {
 	return nil
 }
 
-// mergeBranchPRFields merges each field of a BranchPR independently.
+// mergeBranchPRFields merges each field of a BranchPR independently — when
+// both sides describe the same pull request.
+//
+// When they name different ones, a branch name having been reused for a new
+// pull request, the fields are not about the same thing and mixing them makes
+// a record of neither: one's number with the other's URL, base or state. The
+// side whose number wins is then taken whole.
 func mergeBranchPRFields(base, local, remote *BranchPR) *BranchPR {
+	if local.Number != remote.Number {
+		if mergeInt(base.Number, local.Number, remote.Number) == remote.Number {
+			return cloneBranchPR(remote)
+		}
+		return cloneBranchPR(local)
+	}
+
 	merged := cloneBranchPR(local)
 
 	merged.URL = mergeString(base.URL, local.URL, remote.URL)
 	merged.Title = mergeString(base.Title, local.Title, remote.Title)
 	merged.BaseBranch = mergeString(base.BaseBranch, local.BaseBranch, remote.BaseBranch)
 
-	merged.Number = mergeInt(base.Number, local.Number, remote.Number)
-
-	// A state belongs to its pull request. When the two sides name different
-	// ones — a branch name reused for a new pull request — the state comes
-	// with the number that won, or an old one's closure lands on its
-	// successor. For the same pull request, state only ever advances (open ->
-	// merged/closed), so the further-along side wins regardless of who
-	// changed it.
+	// A state only one side changed is that side's news, whichever way it
+	// went: a pull request can be reopened. When both changed it differently,
+	// the further-along one wins (open -> closed -> merged).
 	switch {
-	case local.Number != remote.Number && merged.Number == remote.Number:
+	case strings.EqualFold(local.State, base.State):
 		merged.State = remote.State
-	case local.Number != remote.Number:
+	case strings.EqualFold(remote.State, base.State):
 		merged.State = local.State
 	case prStateRank(remote.State) > prStateRank(local.State):
 		merged.State = remote.State
