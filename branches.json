@@ -4,7 +4,7 @@
     "feat/delete-closes-pr": {
       "parentBranchName": "main",
       "parentBranchRevision": "830ffd48800dd727412f15835dbe0dda937605d5",
-      "branchRevision": "f42abfa395d4bf0ef6f22460714f1fd05e2de647",
+      "branchRevision": "becdb20e3931dbf75957f5ec93b68a62d0fad277",
       "children": []
     },
     "main": {
