@@ -18,7 +18,7 @@
     "same-commits-different-base-options": {
       "parentBranchName": "main",
       "parentBranchRevision": "830ffd48800dd727412f15835dbe0dda937605d5",
-      "branchRevision": "830ffd48800dd727412f15835dbe0dda937605d5",
+      "branchRevision": "5d79dbee6119cccd75a9598f0cabf3485b588879",
       "children": []
     }
   }
