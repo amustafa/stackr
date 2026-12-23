@@ -16,7 +16,7 @@
     "fix-sync-untracked-local-branch": {
       "parentBranchName": "main",
       "parentBranchRevision": "25ae2e6284bde458866053341042381967fc6f77",
-      "branchRevision": "25ae2e6284bde458866053341042381967fc6f77",
+      "branchRevision": "01f9a53552bc25f4538880536346099c88545615",
       "children": []
     },
     "main": {
