@@ -331,6 +331,13 @@
       "url": "https://github.com/amustafa/stackr/pull/57",
       "baseBranch": "main"
     },
+    "sync-decide-rewritten-remote": {
+      "number": 75,
+      "title": "feat(sync): say how a rewritten remote differs, and ask what to do about it",
+      "state": "OPEN",
+      "url": "https://github.com/amustafa/stackr/pull/75",
+      "baseBranch": "main"
+    },
     "sync-readable-output": {
       "number": 55,
       "title": "feat(sync): make the output a report, not a git transcript",
