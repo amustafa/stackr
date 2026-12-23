@@ -611,3 +611,18 @@ func TestPushPhase_AbandonsWhenALocalBranchMovedDuringPreflight(t *testing.T) {
 		t.Errorf("origin/c moved to %s", got)
 	}
 }
+
+// A branch that is tracked but has no local ref, while its remote branch still
+// exists, has nothing to update. It must be passed over, not end the sync.
+func TestSyncUpdate_TrackedBranchWithNoLocalRefIsPassedOver(t *testing.T) {
+	e := setupPreflightStack(t)
+	theirs := e.collabAddsTo("a", "theirs.txt")
+	e.git(e.ctx.Git, "checkout", "b")
+	e.git(e.ctx.Git, "branch", "-D", "c")
+
+	out := e.runUpdate(nil, true) // fails the test if the update returns an error
+
+	if got := e.tip("a"); got != theirs {
+		t.Errorf("a = %s, want %s: the other branches should still be updated\n%s", got, theirs, out)
+	}
+}
