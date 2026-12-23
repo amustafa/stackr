@@ -10,9 +10,16 @@
     "main": {
       "branchRevision": "830ffd48800dd727412f15835dbe0dda937605d5",
       "children": [
-        "feat/delete-closes-pr"
+        "feat/delete-closes-pr",
+        "same-commits-different-base-options"
       ],
       "isTrunk": true
+    },
+    "same-commits-different-base-options": {
+      "parentBranchName": "main",
+      "parentBranchRevision": "830ffd48800dd727412f15835dbe0dda937605d5",
+      "branchRevision": "830ffd48800dd727412f15835dbe0dda937605d5",
+      "children": []
     }
   }
 }
