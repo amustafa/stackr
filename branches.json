@@ -4,7 +4,7 @@
     "feat/own-push-evidence-and-sync-update": {
       "parentBranchName": "main",
       "parentBranchRevision": "9b76e4c4af1cb03182a68bc08a36e3419d1c8783",
-      "branchRevision": "9fe884c52665fc469a79a3b3313303f68c9f2209",
+      "branchRevision": "3b8a21cb842a740db088f3338d9d78bdc012d659",
       "children": []
     },
     "main": {
