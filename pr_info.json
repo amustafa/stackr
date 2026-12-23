@@ -197,7 +197,7 @@
     "feat/delete-closes-pr": {
       "number": 73,
       "title": "feat(delete): offer to close the deleted branch's open pull request",
-      "state": "OPEN",
+      "state": "MERGED",
       "url": "https://github.com/amustafa/stackr/pull/73",
       "baseBranch": "main"
     },
@@ -291,7 +291,7 @@
     "same-commits-different-base-options": {
       "number": 78,
       "title": "feat(sync, submit): ask about the base when both sides hold the same commits",
-      "state": "OPEN",
+      "state": "MERGED",
       "url": "https://github.com/amustafa/stackr/pull/78",
       "baseBranch": "main"
     },
