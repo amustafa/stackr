@@ -194,13 +194,6 @@
       "baseBranch": "main",
       "stackNumber": 27
     },
-    "feat/delete-closes-pr": {
-      "number": 73,
-      "title": "feat(delete): offer to close the deleted branch's open pull request",
-      "state": "MERGED",
-      "url": "https://github.com/amustafa/stackr/pull/73",
-      "baseBranch": "main"
-    },
     "fix-fold-keep": {
       "number": 63,
       "title": "fix(fold): carry commits over instead of squashing, and make --keep work",
@@ -287,13 +280,6 @@
       "url": "https://github.com/amustafa/stackr/pull/54",
       "baseBranch": "main",
       "stackNumber": 56
-    },
-    "same-commits-different-base-options": {
-      "number": 78,
-      "title": "feat(sync, submit): ask about the base when both sides hold the same commits",
-      "state": "MERGED",
-      "url": "https://github.com/amustafa/stackr/pull/78",
-      "baseBranch": "main"
     },
     "skill-prompt-block": {
       "number": 10,
