@@ -1,6 +1,12 @@
 {
   "version": 1,
   "branches": {
+    "feat/delete-closes-pr": {
+      "parentBranchName": "main",
+      "parentBranchRevision": "25ae2e6284bde458866053341042381967fc6f77",
+      "branchRevision": "bc5c26003d0361d2dacef87ff3be82267581d24a",
+      "children": []
+    },
     "feat/own-push-evidence-and-sync-update": {
       "parentBranchName": "main",
       "parentBranchRevision": "9b76e4c4af1cb03182a68bc08a36e3419d1c8783",
@@ -10,7 +16,8 @@
     "main": {
       "branchRevision": "9b76e4c4af1cb03182a68bc08a36e3419d1c8783",
       "children": [
-        "feat/own-push-evidence-and-sync-update"
+        "feat/own-push-evidence-and-sync-update",
+        "feat/delete-closes-pr"
       ],
       "isTrunk": true
     }
