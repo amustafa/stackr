@@ -179,3 +179,85 @@ func TestDelete_BranchWithNoRecordedPullRequest_MakesNoLookup(t *testing.T) {
 		t.Errorf("lookups = %v, want none", forge.lookups)
 	}
 }
+
+// --close-pr is an instruction to close. If GitHub cannot say whether there is
+// a pull request to close, deleting anyway would drop the branch and leave the
+// instruction undone, with nothing left to retry it on.
+func TestDelete_ClosePR_LookupFailureDeletesNothing(t *testing.T) {
+	c := repoWithSubmittedBranch(t)
+	stubDeleteForge(t, nil)
+	deleteLookupPR = func(string, int) (*PRResult, error) { return nil, errors.New("github is down") }
+
+	if _, err := Delete(c, DeleteOpts{Name: "a", Force: true, ClosePR: true}); err == nil {
+		t.Fatal("Delete succeeded although the pull request could not be checked")
+	}
+	if !branchExists(t, c, "a") {
+		t.Error("a was deleted although its pull request could not be checked")
+	}
+}
+
+// Without --close-pr the same failure is only reported: the delete was not
+// asked to close anything.
+func TestDelete_LookupFailureWithoutClosePR_StillDeletes(t *testing.T) {
+	c := repoWithSubmittedBranch(t)
+	f := stubDeleteForge(t, nil)
+	deleteLookupPR = func(string, int) (*PRResult, error) { return nil, errors.New("github is down") }
+
+	if _, err := Delete(c, DeleteOpts{Name: "a", Force: true}); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if branchExists(t, c, "a") {
+		t.Error("a was not deleted")
+	}
+	if len(f.closed) != 0 {
+		t.Errorf("closed %v, want nothing", f.closed)
+	}
+}
+
+// With --upstack the leaf is deleted before its parent. When the parent then
+// cannot be deleted, the leaf's pull request is still closed, and the parent's
+// is not.
+func TestDelete_Upstack_FailurePartWayClosesOnlyTheDeletedBranchesPRs(t *testing.T) {
+	c := repoWithSubmittedBranch(t)
+	trunk, _ := c.Git.CurrentBranch()
+	// b is created on a while a still equals trunk, so git deletes it freely.
+	// a then gains unmerged work, which git refuses to delete without force.
+	if err := c.Git.Checkout("a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Create(c, CreateOpts{Name: "b"}); err != nil {
+		t.Fatalf("create b: %v", err)
+	}
+	if err := c.Git.Checkout("a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Git.RunGit("commit", "-q", "--allow-empty", "-m", "unmerged work on a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Git.Checkout(trunk); err != nil {
+		t.Fatal(err)
+	}
+	info := &store.PRInfo{Branches: map[string]*store.BranchPR{
+		"a": {Number: 7, State: "OPEN", BaseBranch: trunk},
+		"b": {Number: 8, State: "OPEN", BaseBranch: "a"},
+	}}
+	if err := c.Store.WritePRInfo(info); err != nil {
+		t.Fatal(err)
+	}
+	f := stubDeleteForge(t, map[int]*PRResult{
+		7: {Number: 7, State: "OPEN"},
+		8: {Number: 8, State: "OPEN"},
+	})
+
+	_, err := Delete(c, DeleteOpts{Name: "a", Upstack: true, ClosePR: true})
+
+	if err == nil {
+		t.Fatal("setup: deleting unmerged a without force succeeded")
+	}
+	if branchExists(t, c, "b") || !branchExists(t, c, "a") {
+		t.Fatalf("setup: want b deleted and a kept, got b=%v a=%v", branchExists(t, c, "b"), branchExists(t, c, "a"))
+	}
+	if len(f.closed) != 1 || f.closed[0] != 8 {
+		t.Errorf("closed %v, want only #8, the pull request of the branch that was deleted", f.closed)
+	}
+}

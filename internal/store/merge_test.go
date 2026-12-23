@@ -294,3 +294,15 @@ func TestMergeGraphsRepointedFollowsAcceptedParent(t *testing.T) {
 		}
 	})
 }
+
+// GitHub's states are upper case. A closure recorded that way on one side must
+// still win over an open on the other.
+func TestMergeBranchPRFields_StateRankIgnoresCase(t *testing.T) {
+	base := &BranchPR{Number: 7, State: "OPEN"}
+	local := &BranchPR{Number: 7, State: "OPEN", Title: "changed here"}
+	remote := &BranchPR{Number: 7, State: "CLOSED"}
+
+	if got := mergeBranchPRFields(base, local, remote).State; got != "CLOSED" {
+		t.Errorf("State = %q, want CLOSED: the closure was lost", got)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 
 	"github.com/amustafa/stackr/internal/git"
 	"github.com/amustafa/stackr/internal/graph"
@@ -566,8 +567,10 @@ func cloneBranchPR(pr *BranchPR) *BranchPR {
 	return &clone
 }
 
+// prStateRank orders pull request states by how far along they are. States
+// are recorded in either case: GitHub's answers are upper case.
 func prStateRank(state string) int {
-	switch state {
+	switch strings.ToLower(state) {
 	case "merged":
 		return 3
 	case "closed":

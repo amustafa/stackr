@@ -32,9 +32,21 @@ type openPR struct {
 // each one, and an interrupt there is returned so the delete stops before it
 // has changed anything. With neither, the pull request is reported and left
 // open.
+//
+// When the records or GitHub cannot be read, nobody can say whether there is
+// a pull request to close. Under opts.ClosePR that stops the delete, which
+// was asked to close it and afterwards could not be asked again; otherwise it
+// is reported and the delete goes on.
 func openPRsToClose(c *context.Context, targets []string, opts DeleteOpts) ([]openPR, error) {
 	prInfo, err := c.Store.ReadPRInfo()
-	if err != nil || prInfo == nil {
+	if err != nil {
+		if opts.ClosePR {
+			return nil, fmt.Errorf("could not read the pull request records, so nothing was deleted: %w", err)
+		}
+		fmt.Fprintf(os.Stderr, "Could not read the pull request records (%v); any open pull request stays open\n", err)
+		return nil, nil
+	}
+	if prInfo == nil {
 		return nil, nil
 	}
 	var closing []openPR
@@ -45,6 +57,9 @@ func openPRsToClose(c *context.Context, targets []string, opts DeleteOpts) ([]op
 		}
 		live, err := deleteLookupPR(c.Git.Dir, recorded.Number)
 		if err != nil {
+			if opts.ClosePR {
+				return nil, fmt.Errorf("could not check PR #%d for %s, so nothing was deleted: %w", recorded.Number, b, err)
+			}
 			fmt.Fprintf(os.Stderr, "Could not check PR #%d for %s: %v\n", recorded.Number, b, err)
 			continue
 		}
@@ -72,16 +87,17 @@ func openPRsToClose(c *context.Context, targets []string, opts DeleteOpts) ([]op
 
 // closePRs closes each pull request and records it as closed. The branches
 // are already gone when this runs, so a failure is reported for every pull
-// request instead of stopping at the first.
+// request instead of stopping at the first. A pull request that was closed
+// but could not be recorded as closed is an error too, named apart.
 func closePRs(c *context.Context, prs []openPR) error {
-	var failed []string
+	var failed, unrecorded []string
 	for _, pr := range prs {
 		if err := deleteClosePR(c.Git.Dir, pr.Number); err != nil {
 			fmt.Fprintf(os.Stderr, "Could not close PR #%d for %s: %v\n", pr.Number, pr.Branch, err)
 			failed = append(failed, fmt.Sprintf("#%d", pr.Number))
 			continue
 		}
-		_ = c.Store.UpdatePRInfo(func(info *store.PRInfo) bool {
+		recordErr := c.Store.UpdatePRInfo(func(info *store.PRInfo) bool {
 			recorded := info.Branches[pr.Branch]
 			if recorded == nil || recorded.Number != pr.Number || strings.EqualFold(recorded.State, "closed") {
 				return false
@@ -92,9 +108,16 @@ func closePRs(c *context.Context, prs []openPR) error {
 		if !c.Quiet {
 			fmt.Printf("Closed PR #%d for %s\n", pr.Number, pr.Branch)
 		}
+		if recordErr != nil {
+			fmt.Fprintf(os.Stderr, "PR #%d is closed on GitHub, but that could not be recorded here (%v)\n", pr.Number, recordErr)
+			unrecorded = append(unrecorded, fmt.Sprintf("#%d", pr.Number))
+		}
 	}
-	if len(failed) > 0 {
+	switch {
+	case len(failed) > 0:
 		return fmt.Errorf("the branch was deleted, but closing %s failed", strings.Join(failed, ", "))
+	case len(unrecorded) > 0:
+		return fmt.Errorf("%s closed on GitHub, but still recorded as open here", strings.Join(unrecorded, ", "))
 	}
 	return nil
 }
