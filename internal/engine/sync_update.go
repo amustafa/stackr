@@ -139,6 +139,12 @@ func updateFromRemote(c *context.Context, g *graph.Graph, cfg *store.Config, onl
 		if b == nil || b.IsTrunk || (only != nil && !only[name]) {
 			continue
 		}
+		// A tracked branch can have no local ref: deleted with raw git, or
+		// tracked from a clone that never checked it out. There is nothing
+		// here to bring commits into, and it must not stop the sync.
+		if exists, _ := c.Git.BranchExists(name); !exists {
+			continue
+		}
 		if exists, _ := c.Git.RemoteBranchExists(cfg.Remote, name); !exists {
 			continue
 		}
