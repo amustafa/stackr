@@ -18,7 +18,7 @@
     "submit-remediate-in-worktree": {
       "parentBranchName": "sync-decide-rewritten-remote",
       "parentBranchRevision": "bd15394cf77c36d0947be5b08c6f98ad7b1f49cd",
-      "branchRevision": "bd15394cf77c36d0947be5b08c6f98ad7b1f49cd",
+      "branchRevision": "e5688933243b95a26017d26b650ecec421f48912",
       "children": []
     },
     "sync-decide-rewritten-remote": {
