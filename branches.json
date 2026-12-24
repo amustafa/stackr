@@ -7,17 +7,10 @@
       "branchRevision": "d4f49e294c6ef793152cb5924cdeb7454e30a439",
       "children": []
     },
-    "fix/submit-retargets-past-closed-pr": {
-      "parentBranchName": "main",
-      "parentBranchRevision": "f1981cfb96f15fe560326976841f45a2ecc74fc3",
-      "branchRevision": "bddd8a216a4d550267a770ef06daeeb97632d378",
-      "children": []
-    },
     "main": {
-      "branchRevision": "f1981cfb96f15fe560326976841f45a2ecc74fc3",
+      "branchRevision": "b98d67d51f8a5be1593721d0dc9d84119e292ea3",
       "children": [
-        "fix/delete-children-shed-commits",
-        "fix/submit-retargets-past-closed-pr"
+        "fix/delete-children-shed-commits"
       ],
       "isTrunk": true
     }
