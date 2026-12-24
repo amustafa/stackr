@@ -224,7 +224,7 @@ func TestMapSegment_ReadsNumbersAndBasesOnly(t *testing.T) {
 		"c": {Number: 44, BaseBranch: "b", StackNumber: 9},
 	}}
 
-	seg := mapSegment(prInfo, []string{"a", "b", "c"})
+	seg := mapSegment(testGraph(), prInfo, []string{"a", "b", "c"})
 
 	// Order matters: ghCreateStack validates the chain bottom-to-top, so a
 	// reordered or mismapped PR list fails at GitHub rather than here.
@@ -258,7 +258,7 @@ func TestMapSegment_SkipsBranchesWithoutAPR(t *testing.T) {
 		"c": {Number: 44, StackNumber: 7},
 	}}
 
-	seg := mapSegment(prInfo, []string{"a", "b", "c"})
+	seg := mapSegment(testGraph(), prInfo, []string{"a", "b", "c"})
 
 	if len(seg.branches) != 2 || seg.branches[0] != "a" || seg.branches[1] != "c" {
 		t.Fatalf("branches = %v, want only those with a PR", seg.branches)
@@ -399,4 +399,81 @@ func TestWithoutStacks_DropsDissolvedGroups(t *testing.T) {
 	got := withoutStacks(all, []int{9})
 
 	wantInts(t, "withoutStacks", stackNumbersOf(got), []int{7, 11})
+}
+
+// The record says where a pull request points on GitHub, which lags behind the
+// graph while a stack grouping keeps the base from moving. The base a rebuild
+// has to set is the graph's.
+func TestMapSegment_BaseComesFromTheGraph(t *testing.T) {
+	g := testGraph()
+	if err := g.RemoveBranch("b"); err != nil {
+		t.Fatal(err)
+	}
+	prInfo := &store.PRInfo{Branches: map[string]*store.BranchPR{
+		"a": {Number: 42, BaseBranch: "main"},
+		"c": {Number: 44, BaseBranch: "b"}, // still on the deleted branch
+	}}
+
+	seg := mapSegment(g, prInfo, []string{"a", "c"})
+
+	if got := seg.baseByPR[44]; got != "a" {
+		t.Errorf("baseByPR[44] = %q, want a", got)
+	}
+}
+
+func TestStrangersIn(t *testing.T) {
+	stack := func(open bool, prs ...int) GHStack {
+		s := GHStack{Number: 8, Open: open}
+		for _, n := range prs {
+			s.PullRequests = append(s.PullRequests, GHStackPR{Number: n})
+		}
+		return s
+	}
+	cases := []struct {
+		name      string
+		segment   []int
+		groups    []GHStack
+		strangers []int
+		only      bool
+	}{
+		{"deleted middle branch", []int{5, 7}, []GHStack{stack(true, 5, 6, 7)}, []int{6}, true},
+		{"deleted bottom branch", []int{6, 7}, []GHStack{stack(true, 5, 6, 7)}, []int{5}, true},
+		{"deleted branch and a new one on top", []int{5, 7, 9}, []GHStack{stack(true, 5, 6, 7)}, []int{6}, true},
+		{"same members reordered", []int{7, 5}, []GHStack{stack(true, 5, 7)}, nil, false},
+		{"stranger and a reorder", []int{7, 5}, []GHStack{stack(true, 5, 6, 7)}, []int{6}, false},
+		{"one stack has no stranger", []int{5, 7, 9, 10}, []GHStack{stack(true, 5, 6, 7), stack(true, 10, 9)}, []int{6}, false},
+		{"a closed stack is not counted", []int{5, 7}, []GHStack{stack(true, 5, 6, 7), stack(false, 7, 5)}, []int{6}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			strangers, only := strangersIn(tc.segment, tc.groups)
+			if only != tc.only {
+				t.Errorf("onlyDifference = %v, want %v", only, tc.only)
+			}
+			if tc.only {
+				wantInts(t, "strangers", strangers, tc.strangers)
+			}
+		})
+	}
+}
+
+// Only the members of a stack that really came apart lose their number: a
+// stack that could not be dissolved still holds its pull requests.
+func TestClearDissolved_KeepsNumbersOfStacksThatSurvived(t *testing.T) {
+	all := []GHStack{numberedStack(8, 5, 6, 7), numberedStack(9, 9, 10, 11)}
+	prInfo := &store.PRInfo{Branches: map[string]*store.BranchPR{
+		"a": {Number: 5, StackNumber: 8},
+		"b": {Number: 7, StackNumber: 8},
+		"c": {Number: 9, StackNumber: 9},
+		"d": {Number: 11, StackNumber: 9},
+	}}
+	seg := segmentPRs{branches: []string{"a", "b", "c", "d"}, prNumbers: []int{5, 7, 9, 11}}
+
+	clearDissolved(seg, prInfo, all, []int{8})
+
+	for name, want := range map[string]int{"a": 0, "b": 0, "c": 9, "d": 9} {
+		if got := prInfo.Branches[name].StackNumber; got != want {
+			t.Errorf("%s: StackNumber = %d, want %d", name, got, want)
+		}
+	}
 }

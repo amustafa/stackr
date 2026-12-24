@@ -312,6 +312,7 @@ func reconcilePhase(c *context.Context, opts SubmitOpts, cfg *store.Config,
 		return err
 	}
 
+	retargetErrs := map[string]error{}
 	for _, name := range pushed {
 		b := g.Branches[name]
 		if b == nil {
@@ -334,12 +335,19 @@ func reconcilePhase(c *context.Context, opts SubmitOpts, cfg *store.Config,
 			}
 		}
 
+		// The record follows GitHub, not the graph: a base that could not be
+		// moved stays recorded as it is, so the next submit tries again. GitHub
+		// refuses the change while the pull request is grouped into a stack,
+		// and the stack sync below retries once it has rebuilt the grouping.
 		if pr.Number != 0 && pr.BaseBranch != b.ParentBranchName {
-			if err := ghUpdatePRBase(pr.Number, b.ParentBranchName); err != nil && c.Debug {
-				fmt.Printf("Note: could not retarget PR #%d to %s yet: %v\n", pr.Number, b.ParentBranchName, err)
+			if err := ghUpdatePRBase(pr.Number, b.ParentBranchName); err != nil {
+				retargetErrs[name] = err
+			} else {
+				pr.BaseBranch = b.ParentBranchName
 			}
+		} else {
+			pr.BaseBranch = b.ParentBranchName
 		}
-		pr.BaseBranch = b.ParentBranchName
 		if pr.State == "" {
 			pr.State = "open"
 		}
@@ -373,12 +381,29 @@ func reconcilePhase(c *context.Context, opts SubmitOpts, cfg *store.Config,
 	}
 
 	syncGitHubStacks(g, prInfo, pushed, c.Quiet, c.Interactive)
+	reportStaleBases(g, prInfo, pushed, retargetErrs)
 
 	if err := c.Store.WritePRInfo(prInfo); err != nil {
 		return err
 	}
 	TryPushMeta(c)
 	return nil
+}
+
+// reportStaleBases names every pull request that still points at its old base
+// on GitHub once the submit has done all it can, and why. Said always: a pull
+// request left on the wrong base shows the wrong diff, and one left on a
+// deleted branch closes when that branch is removed from the remote.
+func reportStaleBases(g *graph.Graph, prInfo *store.PRInfo, pushed []string, errs map[string]error) {
+	for _, name := range pushed {
+		err := errs[name]
+		b, pr := g.Branches[name], prInfo.Branches[name]
+		if err == nil || b == nil || pr == nil || pr.BaseBranch == b.ParentBranchName {
+			continue
+		}
+		fmt.Printf("Warning: PR #%d for %s still targets %s on GitHub, not %s: %v\n",
+			pr.Number, name, pr.BaseBranch, b.ParentBranchName, err)
+	}
 }
 
 // surveyPRs asks GitHub, once, which of the pushed branches already have a pull

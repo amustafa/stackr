@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
+	"slices"
 	"sort"
 	"strings"
 
@@ -302,9 +303,10 @@ func syncGitHubStacks(g *graph.Graph, prInfo *store.PRInfo, submitted []string, 
 	}
 
 	for _, segment := range segments {
-		seg := mapSegment(prInfo, segment)
+		seg := mapSegment(g, prInfo, segment)
 
 		if len(seg.prNumbers) < minStackSize {
+			all = freeLonePR(seg, prInfo, all)
 			continue
 		}
 
@@ -316,10 +318,14 @@ func syncGitHubStacks(g *graph.Graph, prInfo *store.PRInfo, submitted []string, 
 		// are no longer in — and dropping it when nothing was dissolved would
 		// throw away the only local trace of a stack that still exists.
 		if len(sync.Dissolved) > 0 {
-			for _, name := range seg.branches {
-				prInfo.Branches[name].StackNumber = 0
-			}
+			clearDissolved(seg, prInfo, all, sync.Dissolved)
 			all = withoutStacks(all, sync.Dissolved)
+		}
+		// A base that was really moved is recorded whatever else happened.
+		for i, n := range seg.prNumbers {
+			if slices.Contains(sync.Retargeted, n) {
+				prInfo.Branches[seg.branches[i]].BaseBranch = seg.baseByPR[n]
+			}
 		}
 
 		if err != nil {
@@ -338,6 +344,62 @@ func syncGitHubStacks(g *graph.Graph, prInfo *store.PRInfo, submitted []string, 
 			fmt.Printf("GitHub stack #%d: %s\n", sync.Stack.Number, strings.Join(seg.branches, " -> "))
 		}
 	}
+}
+
+// clearDissolved forgets the stack number of the segment's pull requests that
+// were in a stack that has just been dissolved. A stack that could not be
+// taken apart still holds its members, and their numbers are kept.
+func clearDissolved(seg segmentPRs, prInfo *store.PRInfo, all []GHStack, dissolved []int) {
+	for i := range all {
+		if !slices.Contains(dissolved, all[i].Number) {
+			continue
+		}
+		members := all[i].prNumbers()
+		for j, n := range seg.prNumbers {
+			if slices.Contains(members, n) {
+				prInfo.Branches[seg.branches[j]].StackNumber = 0
+			}
+		}
+	}
+}
+
+// freeLonePR handles a segment too short to be a stack whose pull request is
+// still held by one on GitHub, on a base the graph no longer wants. That is
+// what deleting the bottom of a two-branch stack leaves: the survivor cannot
+// be retargeted while grouped, and nothing else would ever ungroup it.
+//
+// The stack is dissolved, and the base moved, only when everything else in it
+// is closed. It returns the listing without the stacks it dissolved.
+func freeLonePR(seg segmentPRs, prInfo *store.PRInfo, all []GHStack) []GHStack {
+	if len(seg.prNumbers) != 1 {
+		return all
+	}
+	n, name := seg.prNumbers[0], seg.branches[0]
+	if prInfo.Branches[name].BaseBranch == seg.baseByPR[n] {
+		return all
+	}
+	groups := stacksContaining(all, seg.prNumbers)
+	strangers, onlyDifference := strangersIn(seg.prNumbers, groups)
+	if !onlyDifference {
+		return all
+	}
+	if open, err := anyPROpen(strangers); err != nil || open {
+		if err == nil {
+			fmt.Printf("Warning: GitHub stack(s) %v still hold %s with PR #%d, and at least one is open — "+
+				"leaving the GitHub grouping alone. Close it and submit again.\n",
+				stackNumbersOf(groups), prList(strangers), n)
+		}
+		return all
+	}
+	dissolved, err := unstackAll(stackNumbersOf(groups))
+	if err != nil {
+		fmt.Printf("Warning: %v\n", err)
+	}
+	clearDissolved(seg, prInfo, all, dissolved)
+	if err == nil && len(retargetBases(seg.prNumbers, seg.baseByPR)) == 1 {
+		prInfo.Branches[name].BaseBranch = seg.baseByPR[n]
+	}
+	return withoutStacks(all, dissolved)
 }
 
 // withoutStacks drops dissolved stacks from the cached listing.
@@ -377,7 +439,11 @@ type segmentPRs struct {
 // treating it as the truth is what let one failed reconcile wedge the
 // integration permanently. StackNumber is now written by the sync and read only
 // for display (`sr info`, `sr log`).
-func mapSegment(prInfo *store.PRInfo, segment []string) segmentPRs {
+//
+// The base is the one the graph wants, not the recorded one: the record says
+// where the pull request points on GitHub, and that lags behind the graph for
+// as long as a stack grouping keeps the base from being changed.
+func mapSegment(g *graph.Graph, prInfo *store.PRInfo, segment []string) segmentPRs {
 	seg := segmentPRs{baseByPR: map[int]string{}}
 
 	for _, name := range segment {
@@ -388,6 +454,9 @@ func mapSegment(prInfo *store.PRInfo, segment []string) segmentPRs {
 		seg.prNumbers = append(seg.prNumbers, pr.Number)
 		seg.branches = append(seg.branches, name)
 		seg.baseByPR[pr.Number] = pr.BaseBranch
+		if b := g.Branches[name]; b != nil && b.ParentBranchName != "" {
+			seg.baseByPR[pr.Number] = b.ParentBranchName
+		}
 	}
 
 	return seg
@@ -409,6 +478,8 @@ func mapSegment(prInfo *store.PRInfo, segment []string) segmentPRs {
 type stackSync struct {
 	Stack     *GHStack
 	Dissolved []int
+	// Retargeted names the pull requests whose base ref was moved on GitHub.
+	Retargeted []int
 }
 
 // unstackAll dissolves each stack, reporting which ones actually came apart.
@@ -450,10 +521,10 @@ func rebuildStack(dissolve []int, prNumbers []int, baseByPR map[int]string) (sta
 	// stack, so submit's own attempt to do this earlier necessarily failed for
 	// every PR here — retry now that the groups are dissolved, or the create
 	// fails right back with the same chain-validation error.
-	retargetBases(prNumbers, baseByPR)
+	retargeted := retargetBases(prNumbers, baseByPR)
 
 	s, err := ghCreateStack(prNumbers)
-	return stackSync{Stack: s, Dissolved: dissolved}, err
+	return stackSync{Stack: s, Dissolved: dissolved, Retargeted: retargeted}, err
 }
 
 // isMissingStack reports whether an error means the stack is already gone.
@@ -643,14 +714,46 @@ func reconcileStack(prNumbers []int, baseByPR map[int]string, all []GHStack, int
 	// disagrees with its local one is worse than an occasionally opinionated one
 	// — but only with a human present. An unattended submit warns and leaves the
 	// remote alone rather than regrouping someone else's pull requests.
+	//
+	// One divergence is stackr's own doing and needs nobody present: a stack
+	// that differs from the segment only by pull requests that are no longer
+	// open. Those are the deleted branches' pull requests, GitHub keeps them
+	// in the stack after they close, and until the stack is rebuilt without
+	// them no base above them can be changed.
 	if diverged && !interactive {
-		fmt.Printf("Warning: local stack %v does not line up with GitHub stack(s) %v — "+
-			"leaving the GitHub grouping alone. Re-run interactively to rebuild it.\n",
-			prNumbers, stackNumbersOf(groups))
-		return stackSync{Stack: &groups[0]}, nil
+		strangers, onlyDifference := strangersIn(prNumbers, groups)
+		stillOpen := true
+		if onlyDifference {
+			open, err := anyPROpen(strangers)
+			if err != nil {
+				return stackSync{}, err
+			}
+			stillOpen = open
+		}
+		switch {
+		case !onlyDifference:
+			fmt.Printf("Warning: local stack %v does not line up with GitHub stack(s) %v — "+
+				"leaving the GitHub grouping alone. Re-run interactively to rebuild it.\n",
+				prNumbers, stackNumbersOf(groups))
+			return stackSync{}, nil
+		case stillOpen:
+			fmt.Printf("Warning: GitHub stack(s) %v still hold %s, which the local stack %v does not have, and at least one is open — "+
+				"leaving the GitHub grouping alone. Close it and submit again, or re-run interactively to rebuild the stack.\n",
+				stackNumbersOf(groups), prList(strangers), prNumbers)
+			return stackSync{}, nil
+		}
 	}
 
 	return rebuildStack(dissolve, prNumbers, baseByPR)
+}
+
+// prList writes pull request numbers the way they are spoken of: #5, #6.
+func prList(numbers []int) string {
+	parts := make([]string, len(numbers))
+	for i, n := range numbers {
+		parts[i] = fmt.Sprintf("#%d", n)
+	}
+	return strings.Join(parts, ", ")
 }
 
 // growAnchor dissolves the rival groupings and appends the rest of the segment
@@ -669,20 +772,22 @@ func growAnchor(anchor *GHStack, above []int, dissolve []int, baseByPR map[int]s
 		return stackSync{Stack: anchor, Dissolved: dissolved}, nil
 	}
 
+	var retargeted []int
 	if len(dissolved) > 0 {
 		// A PR just freed from another stack still carries the base ref that
 		// stack gave it, and ghAddToStack validates that each PR's base is the
 		// previous one's head. Re-point them now, while they are ungrouped and
 		// their bases are mutable.
-		retargetBases(above, baseByPR)
+		retargeted = retargetBases(above, baseByPR)
 	}
 
 	s, err := ghAddToStack(anchor.Number, above)
-	return stackSync{Stack: s, Dissolved: dissolved}, err
+	return stackSync{Stack: s, Dissolved: dissolved, Retargeted: retargeted}, err
 }
 
-// retargetBases points each PR's base at what the local graph says it should be.
-func retargetBases(prNumbers []int, baseByPR map[int]string) {
+// retargetBases points each PR's base at what the local graph says it should
+// be, and returns the ones GitHub accepted.
+func retargetBases(prNumbers []int, baseByPR map[int]string) (retargeted []int) {
 	for _, n := range prNumbers {
 		base, ok := baseByPR[n]
 		if !ok || base == "" {
@@ -690,6 +795,47 @@ func retargetBases(prNumbers []int, baseByPR map[int]string) {
 		}
 		if err := ghUpdatePRBase(n, base); err != nil {
 			fmt.Printf("Warning: could not retarget PR #%d to %s: %v\n", n, base, err)
+			continue
+		}
+		retargeted = append(retargeted, n)
+	}
+	return retargeted
+}
+
+// strangersIn lists the pull requests that the live stacks hold and the
+// segment does not, and reports whether they are all that sets the two apart:
+// every stack has at least one, and with them taken out what is left of each
+// stack runs in the segment's order.
+//
+// That is the shape `sr delete` leaves behind. The deleted branch's pull
+// request stays in the GitHub stack, closed or not, so the stack no longer
+// lines up with a segment that is otherwise unchanged.
+func strangersIn(prNumbers []int, groups []GHStack) (strangers []int, onlyDifference bool) {
+	position := make(map[int]int, len(prNumbers))
+	for i, n := range prNumbers {
+		position[n] = i
+	}
+	onlyDifference = true
+	for i := range groups {
+		if stackNeedsRebuild(&groups[i]) {
+			continue
+		}
+		last, extra := -1, 0
+		for _, n := range groups[i].prNumbers() {
+			at, ours := position[n]
+			if !ours {
+				strangers = append(strangers, n)
+				extra++
+				continue
+			}
+			if at < last {
+				onlyDifference = false
+			}
+			last = at
+		}
+		if extra == 0 {
+			onlyDifference = false
 		}
 	}
+	return strangers, onlyDifference && len(strangers) > 0
 }
