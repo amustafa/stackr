@@ -10,7 +10,7 @@
     "fix/submit-retargets-past-closed-pr": {
       "parentBranchName": "main",
       "parentBranchRevision": "f1981cfb96f15fe560326976841f45a2ecc74fc3",
-      "branchRevision": "f1981cfb96f15fe560326976841f45a2ecc74fc3",
+      "branchRevision": "8350c73f2db3002e901d745f7476518c68c1d7cc",
       "children": []
     },
     "main": {
