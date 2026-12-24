@@ -306,6 +306,7 @@ func syncGitHubStacks(g *graph.Graph, prInfo *store.PRInfo, submitted []string, 
 		seg := mapSegment(g, prInfo, segment)
 
 		if len(seg.prNumbers) < minStackSize {
+			all = freeLonePR(seg, prInfo, all)
 			continue
 		}
 
@@ -317,9 +318,7 @@ func syncGitHubStacks(g *graph.Graph, prInfo *store.PRInfo, submitted []string, 
 		// are no longer in — and dropping it when nothing was dissolved would
 		// throw away the only local trace of a stack that still exists.
 		if len(sync.Dissolved) > 0 {
-			for _, name := range seg.branches {
-				prInfo.Branches[name].StackNumber = 0
-			}
+			clearDissolved(seg, prInfo, all, sync.Dissolved)
 			all = withoutStacks(all, sync.Dissolved)
 		}
 		// A base that was really moved is recorded whatever else happened.
@@ -345,6 +344,62 @@ func syncGitHubStacks(g *graph.Graph, prInfo *store.PRInfo, submitted []string, 
 			fmt.Printf("GitHub stack #%d: %s\n", sync.Stack.Number, strings.Join(seg.branches, " -> "))
 		}
 	}
+}
+
+// clearDissolved forgets the stack number of the segment's pull requests that
+// were in a stack that has just been dissolved. A stack that could not be
+// taken apart still holds its members, and their numbers are kept.
+func clearDissolved(seg segmentPRs, prInfo *store.PRInfo, all []GHStack, dissolved []int) {
+	for i := range all {
+		if !slices.Contains(dissolved, all[i].Number) {
+			continue
+		}
+		members := all[i].prNumbers()
+		for j, n := range seg.prNumbers {
+			if slices.Contains(members, n) {
+				prInfo.Branches[seg.branches[j]].StackNumber = 0
+			}
+		}
+	}
+}
+
+// freeLonePR handles a segment too short to be a stack whose pull request is
+// still held by one on GitHub, on a base the graph no longer wants. That is
+// what deleting the bottom of a two-branch stack leaves: the survivor cannot
+// be retargeted while grouped, and nothing else would ever ungroup it.
+//
+// The stack is dissolved, and the base moved, only when everything else in it
+// is closed. It returns the listing without the stacks it dissolved.
+func freeLonePR(seg segmentPRs, prInfo *store.PRInfo, all []GHStack) []GHStack {
+	if len(seg.prNumbers) != 1 {
+		return all
+	}
+	n, name := seg.prNumbers[0], seg.branches[0]
+	if prInfo.Branches[name].BaseBranch == seg.baseByPR[n] {
+		return all
+	}
+	groups := stacksContaining(all, seg.prNumbers)
+	strangers, onlyDifference := strangersIn(seg.prNumbers, groups)
+	if !onlyDifference {
+		return all
+	}
+	if open, err := anyPROpen(strangers); err != nil || open {
+		if err == nil {
+			fmt.Printf("Warning: GitHub stack(s) %v still hold %s with PR #%d, and at least one is open — "+
+				"leaving the GitHub grouping alone. Close it and submit again.\n",
+				stackNumbersOf(groups), prList(strangers), n)
+		}
+		return all
+	}
+	dissolved, err := unstackAll(stackNumbersOf(groups))
+	if err != nil {
+		fmt.Printf("Warning: %v\n", err)
+	}
+	clearDissolved(seg, prInfo, all, dissolved)
+	if err == nil && len(retargetBases(seg.prNumbers, seg.baseByPR)) == 1 {
+		prInfo.Branches[name].BaseBranch = seg.baseByPR[n]
+	}
+	return withoutStacks(all, dissolved)
 }
 
 // withoutStacks drops dissolved stacks from the cached listing.

@@ -456,3 +456,24 @@ func TestStrangersIn(t *testing.T) {
 		})
 	}
 }
+
+// Only the members of a stack that really came apart lose their number: a
+// stack that could not be dissolved still holds its pull requests.
+func TestClearDissolved_KeepsNumbersOfStacksThatSurvived(t *testing.T) {
+	all := []GHStack{numberedStack(8, 5, 6, 7), numberedStack(9, 9, 10, 11)}
+	prInfo := &store.PRInfo{Branches: map[string]*store.BranchPR{
+		"a": {Number: 5, StackNumber: 8},
+		"b": {Number: 7, StackNumber: 8},
+		"c": {Number: 9, StackNumber: 9},
+		"d": {Number: 11, StackNumber: 9},
+	}}
+	seg := segmentPRs{branches: []string{"a", "b", "c", "d"}, prNumbers: []int{5, 7, 9, 11}}
+
+	clearDissolved(seg, prInfo, all, []int{8})
+
+	for name, want := range map[string]int{"a": 0, "b": 0, "c": 9, "d": 9} {
+		if got := prInfo.Branches[name].StackNumber; got != want {
+			t.Errorf("%s: StackNumber = %d, want %d", name, got, want)
+		}
+	}
+}
