@@ -250,13 +250,6 @@
       "url": "https://github.com/amustafa/stackr/pull/58",
       "baseBranch": "main"
     },
-    "fix/submit-retargets-past-closed-pr": {
-      "number": 79,
-      "title": "fix(submit): retarget past a closed pull request left in a GitHub stack",
-      "state": "MERGED",
-      "url": "https://github.com/amustafa/stackr/pull/79",
-      "baseBranch": "main"
-    },
     "fix/vacate-main-checkout": {
       "number": 59,
       "title": "sync/delete: move the main checkout onto trunk instead of refusing when it holds the branch being removed",
