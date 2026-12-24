@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/amustafa/stackr/internal/context"
+	"github.com/amustafa/stackr/internal/graph"
 	"github.com/amustafa/stackr/internal/sandbox"
 )
 
@@ -171,6 +172,7 @@ func Delete(c *context.Context, opts DeleteOpts) (NavigateResult, error) {
 		// that is really gone. When a later branch cannot be deleted, the
 		// graph is saved as far as it got, so trying again starts from what
 		// is left instead of stopping on a branch that no longer exists.
+		orphans := orphansOf(c, g, b)
 		if err := c.Git.DeleteBranch(b, opts.Force); err != nil {
 			return nav, errors.Join(fmt.Errorf("git branch delete failed: %w", err),
 				c.Store.WriteGraph(g), closeForDeleted())
@@ -179,6 +181,7 @@ func Delete(c *context.Context, opts DeleteOpts) (NavigateResult, error) {
 		if err := g.RemoveBranch(b); err != nil {
 			return nav, errors.Join(err, c.Store.WriteGraph(g), closeForDeleted())
 		}
+		orphans.reparent(c, g, b)
 		// Drop the Push Record too: a branch name that is later recreated must
 		// not inherit a claim on a remote it never wrote (ADR-0014).
 		_ = c.Store.DeletePushRecordsForBranch(b)
@@ -197,6 +200,66 @@ func Delete(c *context.Context, opts DeleteOpts) (NavigateResult, error) {
 	}
 	reportOrphanedPRBases(c, name, children)
 	return nav, closeForDeleted()
+}
+
+// orphans is what a branch about to be deleted leaves behind: its children,
+// the base each had recorded, and its own tip.
+type orphans struct {
+	tip      string
+	children []string
+	oldBases map[string]string
+}
+
+// orphansOf reads, before branch is deleted, what reparent needs afterwards.
+func orphansOf(c *context.Context, g *graph.Graph, branch string) orphans {
+	o := orphans{oldBases: map[string]string{}}
+	if b := g.Branches[branch]; b != nil {
+		o.tip = b.BranchRevision
+	}
+	if tip, err := c.Git.RevParse(branch); err == nil {
+		o.tip = tip
+	}
+	for _, child := range g.ChildrenOf(branch) {
+		if cb := g.Branches[child]; cb != nil {
+			o.children = append(o.children, child)
+			o.oldBases[child] = cb.ParentBranchRevision
+		}
+	}
+	return o
+}
+
+// reparent settles the children of the branch that was just deleted on their
+// new parent. Each still holds the deleted branch's commits, and the new
+// parent's tip is in its history through them, so a restack would judge it
+// stacked and leave them there. Marking it Repointed, with its base where its
+// own commits begin, makes the next restack replay only those.
+//
+// A deleted branch that added nothing over the new parent leaves nothing to
+// drop, and its children are stacked as they are.
+func (o orphans) reparent(c *context.Context, g *graph.Graph, deleted string) {
+	for _, child := range o.children {
+		cb := g.Branches[child]
+		if cb == nil {
+			continue
+		}
+		// The base the child had recorded comes first: it is where the
+		// child's own commits begin. The deleted tip is not, whenever the
+		// deleted branch was moved forward over the child's commits, or the
+		// child is still waiting to shed a branch deleted before this one.
+		note := reconcileBase(c, g, child, "after "+deleted+" was deleted", o.oldBases[child], o.tip)
+		if note != "" && !c.Quiet {
+			fmt.Println(note)
+		}
+		if parentTip, err := c.Git.RevParse(cb.ParentBranchName); err == nil && o.tip != "" {
+			if merged, _ := c.Git.IsAncestor(o.tip, parentTip); merged {
+				continue
+			}
+		}
+		cb.Repointed = true
+		if !c.Quiet {
+			fmt.Printf("%s still holds %s's commits; run `sr restack` to drop them\n", child, deleted)
+		}
+	}
 }
 
 // removeWorktreeHolding removes the linked worktree that has branch checked
