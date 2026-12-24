@@ -231,8 +231,8 @@ func orphansOf(c *context.Context, g *graph.Graph, branch string) orphans {
 // reparent settles the children of the branch that was just deleted on their
 // new parent. Each still holds the deleted branch's commits, and the new
 // parent's tip is in its history through them, so a restack would judge it
-// stacked and leave them there. Marking it Repointed, with its base on the
-// deleted tip, makes the next restack replay only the child's own commits.
+// stacked and leave them there. Marking it Repointed, with its base where its
+// own commits begin, makes the next restack replay only those.
 //
 // A deleted branch that added nothing over the new parent leaves nothing to
 // drop, and its children are stacked as they are.
@@ -242,7 +242,11 @@ func (o orphans) reparent(c *context.Context, g *graph.Graph, deleted string) {
 		if cb == nil {
 			continue
 		}
-		note := reconcileBase(c, g, child, "after "+deleted+" was deleted", o.tip, o.oldBases[child])
+		// The base the child had recorded comes first: it is where the
+		// child's own commits begin. The deleted tip is not, whenever the
+		// deleted branch was moved forward over the child's commits, or the
+		// child is still waiting to shed a branch deleted before this one.
+		note := reconcileBase(c, g, child, "after "+deleted+" was deleted", o.oldBases[child], o.tip)
 		if note != "" && !c.Quiet {
 			fmt.Println(note)
 		}

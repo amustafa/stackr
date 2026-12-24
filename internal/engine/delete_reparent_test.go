@@ -75,3 +75,38 @@ func TestDelete_EmptyBranchLeavesChildStacked(t *testing.T) {
 	wantNoRepointed(t, c)
 	wantFiles(t, c, "c", trunk, "a.txt", "c.txt")
 }
+
+// Two branches deleted one after the other, with no restack between: the
+// child sheds both, not only the one deleted last.
+func TestDelete_TwoAncestorsDeletedBeforeRestack(t *testing.T) {
+	c, trunk := newMoveStack(t)
+
+	for _, name := range []string{"b", "a"} {
+		if _, err := Delete(c, DeleteOpts{Name: name}); err != nil {
+			t.Fatalf("Delete %s: %v", name, err)
+		}
+	}
+	if err := Restack(c, RestackOpts{Branch: "c"}); err != nil {
+		t.Fatalf("Restack: %v", err)
+	}
+	wantFiles(t, c, "c", trunk, "c.txt")
+	wantNoRepointed(t, c)
+}
+
+// The deleted branch was fast-forwarded to its child, so its tip is the
+// child's. The child's own commit starts at the base it had recorded and must
+// survive the restack.
+func TestDelete_ParentFastForwardedToChild_ChildKeepsItsCommit(t *testing.T) {
+	c, trunk := newMoveStack(t)
+	if err := c.Git.RunGit("branch", "-f", "b", "c"); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := Delete(c, DeleteOpts{Name: "b"}); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if err := Restack(c, RestackOpts{Branch: "c"}); err != nil {
+		t.Fatalf("Restack: %v", err)
+	}
+	wantFiles(t, c, "c", trunk, "a.txt", "c.txt")
+}
